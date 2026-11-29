@@ -42,44 +42,52 @@ export function EnvEditor({ rows, onChange, build = false }: { rows: EnvRow[]; o
   return (
     <div>
       {rows.length > 0 && (
-        <div className="stack" style={{ gap: 8 }}>
+        <div className={build ? "env-rows has-build" : "env-rows"}>
+          {/* Column names once, instead of a label on every row. */}
+          <div className="env-head" aria-hidden>
+            <span>Name</span>
+            <span>Value</span>
+            {build && <span className="env-build-head" title="Also give the variable to the build. Needed for NEXT_PUBLIC_, VITE_ and similar, which are read while building.">Build</span>}
+            <span />
+          </div>
           {rows.map((r, i) => (
-            <div key={i} className="row top" style={{ gap: 8 }}>
+            <div key={i} className="env-row">
               <input
                 className="input mono"
-                style={{ flex: "0 0 38%" }}
                 placeholder="KEY"
+                aria-label="Name"
                 value={r.key}
                 onChange={(e) => set(i, { key: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") })}
               />
-              <div className="grow">
-                <div className="input-group">
-                  <input
-                    className="input mono"
-                    type={show ? "text" : "password"}
-                    placeholder={r.hint || (r.required ? "Required" : "value")}
-                    value={r.value}
-                    onChange={(e) => set(i, { value: e.target.value })}
-                    style={r.required && !r.value ? { borderColor: "color-mix(in srgb, var(--amber) 55%, var(--border))" } : undefined}
-                  />
-                </div>
+              <div className="input-group" style={{ minWidth: 0 }}>
+                <input
+                  className="input mono"
+                  type={show ? "text" : "password"}
+                  placeholder={r.hint || (r.required ? "Required" : "value")}
+                  aria-label={r.key ? `Value of ${r.key}` : "Value"}
+                  aria-invalid={r.required && !r.value ? true : undefined}
+                  value={r.value}
+                  onChange={(e) => set(i, { value: e.target.value })}
+                  style={r.required && !r.value ? { borderColor: "color-mix(in srgb, var(--amber) 55%, var(--border))" } : undefined}
+                />
+                {r.generator && (
+                  <button type="button" className="addon" title="Generate a random secret" onClick={() => set(i, { value: generateSecret(r.generator) })}>
+                    <Wand2 size={13} /> Generate
+                  </button>
+                )}
               </div>
-              {r.generator && (
-                <button type="button" className="btn btn-sm" style={{ height: 36 }} title="Generate a random secret" onClick={() => set(i, { value: generateSecret(r.generator) })}>
-                  <Wand2 size={13} /> Generate
-                </button>
-              )}
               {build && (
-                <label className="row small muted" style={{ gap: 6, height: 36, whiteSpace: "nowrap" }} title="Also give this variable to the build. Needed for NEXT_PUBLIC_, VITE_ and similar, which are read while building.">
+                <label className="env-build" title="Also give this variable to the build. Needed for NEXT_PUBLIC_, VITE_ and similar, which are read while building.">
                   <input type="checkbox" checked={rowBuildTime(r)} onChange={(e) => set(i, { buildTime: e.target.checked })} />
-                  Build
+                  <span className="sr-only">Build</span>
                 </label>
               )}
-              <button type="button" className="icon-btn" style={{ height: 36 }} aria-label="Remove" onClick={() => onChange(rows.filter((_, j) => j !== i))}>
+              <button type="button" className="icon-btn" aria-label={r.key ? `Remove ${r.key}` : "Remove"} onClick={() => onChange(rows.filter((_, j) => j !== i))}>
                 <Trash2 size={15} />
               </button>
             </div>
           ))}
+          {build && <div className="hint env-build-hint">Ticked: the build gets the variable too. Names like NEXT_PUBLIC_ and VITE_ are ticked for you.</div>}
         </div>
       )}
       {paste && (

@@ -251,22 +251,31 @@ function Variables({ site }: { site: any }) {
       <div className="card">
         <div className="card-head"><h3>Set variables</h3><span className="right faint small">{list.data?.length ?? 0} stored</span></div>
         {list.data && list.data.length > 0 && (
-          <div className="list">
+          <div className="list var-list">
+            <div className="var-row var-head" aria-hidden>
+              <span className="grow">Name</span>
+              {canBuild && <span className="var-build" title="Also given to the build">Build</span>}
+              <span className="var-value desktop-only">Value</span>
+              <span className="var-when desktop-only">Changed</span>
+              <span className="var-actions" />
+            </div>
             {list.data.map((v: any) => (
-              <div key={v.key} className="row" style={{ padding: "10px 18px" }}>
+              <div key={v.key} className="var-row">
                 <span className="mono small strong grow ellipsis">{v.key}</span>
                 {canBuild && (
-                  <label className="row small muted" style={{ gap: 6 }} title="Also give this variable to the build">
+                  <label className="var-build env-build" title="Also give this variable to the build">
                     <input type="checkbox" checked={!!v.buildTime} disabled={setBuild.isLoading} onChange={(e) => setBuild.mutate({ id: site.id, key: v.key, buildTime: e.target.checked }, { onSuccess: done, onError: (er) => toast.error(errMsg(er)) })} />
-                    Build
+                    <span className="sr-only">Build</span>
                   </label>
                 )}
-                <span className="mono faint small">••••••••</span>
-                <span className="faint small" style={{ width: 90, textAlign: "right" }}>{timeAgo(v.updatedAt)}</span>
+                <span className="var-value mono faint small desktop-only">••••••••</span>
+                <span className="var-when faint small desktop-only">{timeAgo(v.updatedAt)}</span>
+                <span className="var-actions">
                 <button className="btn btn-ghost btn-sm" onClick={() => setRows((r) => [...r.filter((x) => x.key !== v.key), { key: v.key, value: "", buildTime: !!v.buildTime }])}>Change</button>
                 <button className="icon-btn" aria-label={`Remove ${v.key}`} onClick={() => unset.mutate({ id: site.id, key: v.key }, { onSuccess: done })}>
                   <Trash2 size={14} />
                 </button>
+                </span>
               </div>
             ))}
           </div>
