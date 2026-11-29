@@ -522,7 +522,7 @@ button.card.hoverable:active, a.card.hoverable:active { transform: scale(0.99); 
   .env-rows.has-build .env-head, .env-rows.has-build .env-row, .env-head, .env-row { grid-template-columns: minmax(0, 1fr) 44px 36px; }
   .env-rows:not(.has-build) .env-head, .env-rows:not(.has-build) .env-row { grid-template-columns: minmax(0, 1fr) 36px; }
   .env-row > .input { grid-column: 1 / -1; }
-  .env-head > span:first-child { display: none; }
+  .env-head { display: none; } /* the hint under the rows says what the checkbox does */
   .env-row { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 }
 /* Stored variables on the app page. */
