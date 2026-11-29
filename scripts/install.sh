@@ -651,6 +651,7 @@ ENVEOF
   env_set PANEL_DOMAIN "$PANEL_DOMAIN"
   env_set DBBKP_TLS "$TLS"
   env_set ACME_EMAIL "$ACME_EMAIL"
+  env_set DBBKP_PUBLIC_IP "$SERVER_IP" # where custom domains must point (a private address is ignored)
   env_set PUBLIC_API_URL "$PANEL_URL"
   env_set PANEL_PORT "$PANEL_PORT"
   env_set API_PORT "$API_PORT"

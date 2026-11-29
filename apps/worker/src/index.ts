@@ -9,6 +9,7 @@ import "./database.worker";
 import "./cron.worker";
 import "./automation.worker";
 import "./heartbeat";
+import "./domains.worker"; // domains agent: DNS re-checks and the proxy's routes file
 
 const scriptPath = resolveScriptPath("dbbkp.sh");
 
