@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { pickVersion, satisfies } from "./constraint";
-import { nodeInstall, nodeIntoStage, nodeVersionChoice, readPackageJson } from "./node";
+import { installAndClean, nodeInstall, nodeIntoStage, nodeVersionChoice, readPackageJson } from "./node";
 import type { BuildPlan, Finding, PlanSecret, SiteBuildSettings, Suggestion, VersionChoice } from "./types";
 import { GENERATED_DIR, GENERATED_DOCKERFILE, has, read, readJson, sh } from "./util";
 
@@ -260,7 +260,7 @@ function composerSteps(dir: string, flags: string): string[] {
     "ENV COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_NO_INTERACTION=1",
     `COPY composer.json${lock ? " composer.lock" : ""} ./`,
     // Dependencies first and without the code, so this layer is reused while only the code changes.
-    `RUN composer install --no-dev --prefer-dist --no-progress --no-scripts --no-autoloader${flags}`,
+    `RUN composer install --no-dev --prefer-dist --no-progress --no-scripts --no-autoloader${flags} && rm -rf /root/.composer/cache /root/.cache/composer`,
   ];
 }
 
@@ -273,7 +273,7 @@ function assetSteps(dir: string, site: SiteBuildSettings): { before: string[]; a
   if (pm.pm === "bun") return null;
   return {
     node,
-    before: [...nodeIntoStage(node), ...pm.setup, `COPY ${pm.manifests.join(" ")} ./`, `RUN ${pm.install}`],
+    before: [...nodeIntoStage(node), ...pm.setup, `COPY ${pm.manifests.join(" ")} ./`, installAndClean(pm.install)],
     after: [`RUN ${sh(`${pm.run("build")} && rm -rf node_modules`)}`],
   };
 }

@@ -142,6 +142,9 @@ export function nodeInstall(dir: string): NodeInstall {
   };
 }
 
+/** The install, then the package managers' download caches removed: they double an image's size and are never used again. */
+export const installAndClean = (install: string) => `RUN ${install} && (rm -rf "$HOME/.npm" "$HOME/.cache" "$HOME/.yarn/berry/cache" "$HOME/.local/share/pnpm/store" "$HOME/.bun/install/cache"; true)`;
+
 /** Lines that put Node.js into a Debian-based stage of another language (PHP, Ruby) to build its front-end assets. */
 export function nodeIntoStage(version: string): string[] {
   const img = `node:${version}-bookworm-slim`;
@@ -286,10 +289,11 @@ export function planNode(dir: string, site: SiteBuildSettings, notes: string[], 
     `USER ${user}`,
     `COPY --chown=${user}:${user} ${pm.manifests.join(" ")} ./`,
     // devDependencies are needed to build, so NODE_ENV=production is only set afterwards
-    `RUN ${pm.install}`,
+    installAndClean(pm.install),
     `COPY --chown=${user}:${user} . .`,
     ...prepare.map((p) => `RUN ${sh(p)}`),
-    ...(build ? [`RUN ${sh(build)}`] : []),
+    // Next.js keeps a build cache in .next/cache that the running app never reads.
+    ...(build ? [`RUN ${sh(framework === "Next.js" ? `${build} && rm -rf .next/cache` : build)}`] : []),
   ];
   const runEnv = ["ENV NODE_ENV=production", `ENV PORT=${port}`, "ENV HOST=0.0.0.0", "ENV HOSTNAME=0.0.0.0", `EXPOSE ${port}`];
   const dockerfile = standalone
