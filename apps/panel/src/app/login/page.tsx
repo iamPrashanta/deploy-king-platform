@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { toast } from "sonner";
@@ -10,6 +10,27 @@ import { ThemeSwitch } from "@/components/theme";
 import { Spinner } from "@/components/ui";
 import { CodeInput } from "@/components/TwoStep";
 import { TWO_STEP_KEY } from "@/components/paths";
+
+/**
+ * The panel opened over plain HTTP from another computer: the password would cross the network unencrypted.
+ * (hardening) Shown only for addresses other than this computer, so a local or desktop install sees nothing.
+ */
+function PlainHttpNotice() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const h = window.location.hostname;
+    const local = h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "[::1]" || /^127\./.test(h);
+    setShow(window.location.protocol === "http:" && !local);
+  }, []);
+  if (!show) return null;
+  return (
+    <div className="notice bad" style={{ marginBottom: 16 }} role="alert">
+      This page is not encrypted (http, not https). Your password crosses the internet in plain text. Give the
+      server a domain to turn HTTPS on: <code>sudo bash install.sh --domain example.com</code>. Until then, sign
+      in only from a network you trust, and change the password once HTTPS works.
+    </div>
+  );
+}
 
 function LoginForm() {
   const [username, setUsername] = useState("");
@@ -67,6 +88,7 @@ function LoginForm() {
           Deploy King
         </div>
         <div className="card card-pad" style={{ padding: 28 }}>
+          <PlainHttpNotice />
           {challenge ? (
             <>
               <h1>2-step sign-in</h1>
