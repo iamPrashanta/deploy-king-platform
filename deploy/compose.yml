@@ -183,6 +183,8 @@ services:
     environment:
       DK_API_URL: http://dbbkp-api:4000
       API_INTERNAL_URL: http://dbbkp-api:4000
+      # The panel's https address when the server has a domain; the sign-in page sends plain-http visitors there.
+      DK_PANEL_HTTPS_URL: ${PUBLIC_API_URL:-}
     ports:
       - "${PANEL_BIND:-0.0.0.0}:${PANEL_PORT:-3000}:3000"
     depends_on:

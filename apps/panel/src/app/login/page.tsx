@@ -17,17 +17,37 @@ import { TWO_STEP_KEY } from "@/components/paths";
  */
 function PlainHttpNotice() {
   const [show, setShow] = useState(false);
+  const [https, setHttps] = useState<string | null>(null);
   useEffect(() => {
     const h = window.location.hostname;
     const local = h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "[::1]" || /^127\./.test(h);
-    setShow(window.location.protocol === "http:" && !local);
+    const plain = window.location.protocol === "http:" && !local;
+    setShow(plain);
+    if (!plain) return;
+    fetch("/panel-address", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setHttps(typeof d?.https === "string" ? d.https : null))
+      .catch(() => {});
   }, []);
   if (!show) return null;
+  // One block inside the notice: .notice is a flex row, and loose text beside a <code> became three columns.
   return (
     <div className="notice bad" style={{ marginBottom: 16 }} role="alert">
-      This page is not encrypted (http, not https). Your password crosses the internet in plain text. Give the
-      server a domain to turn HTTPS on: <code>sudo bash install.sh --domain example.com</code>. Until then, sign
-      in only from a network you trust, and change the password once HTTPS works.
+      <div>
+        <strong>This page is not encrypted.</strong> Your password would cross the internet in plain text.{" "}
+        {https ? (
+          <>
+            Sign in at the encrypted address instead:{" "}
+            <a href={https + window.location.pathname + window.location.search} style={{ fontWeight: 600, overflowWrap: "anywhere" }}>
+              {https.replace(/^https:\/\//, "")}
+            </a>
+          </>
+        ) : (
+          <>
+            Give the server a domain to turn HTTPS on: <code style={{ whiteSpace: "nowrap" }}>sudo bash install.sh --domain example.com</code>. Until then, sign in only from a network you trust.
+          </>
+        )}
+      </div>
     </div>
   );
 }
