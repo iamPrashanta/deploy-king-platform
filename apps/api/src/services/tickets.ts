@@ -20,6 +20,8 @@ import { hostingQueue } from "../queues";
 import { verifyToken } from "../middleware/requireAuth";
 import { desktopModeOn } from "./desktopKey";
 import { appNameOf, askTicket, controlConfig, controlKeys, insecureControlUrl, registerInBackground, serverControlOn, type ControlConfig } from "./serverControl";
+import { keepControlLinkFresh, loadControlLink } from "./controlLink";
+import { reportApprovedNow, withTicketResult } from "./controlResults";
 
 /**
  * Tickets in the machine's API (Deploy King Desktop with a Deploy King account).
@@ -254,8 +256,8 @@ const TRPC_CODES = { 403: { code: "FORBIDDEN", number: -32003 }, 503: { code: "I
 
 /**
  * The refusal as the caller expects it. REST and MCP: `{ error: { code, message } }`. tRPC: the
- * error shape of the tRPC client, FORBIDDEN, with a message that starts with the code; one entry for
- * each call of a batch.
+ * error shape of the tRPC client, FORBIDDEN, with the sentence alone as the message (people read it in
+ * the panel's toast) and the code in `data.ticketCode`; one entry for each call of a batch.
  */
 function sendRefusal(req: Request, res: Response, r: Refusal) {
   if (res.headersSent) return;
@@ -274,7 +276,7 @@ function sendRefusal(req: Request, res: Response, r: Refusal) {
   }
   const kind = TRPC_CODES[r.status];
   const one = (path: string) => ({
-    error: { message: `${r.code}: ${r.message}`, code: kind.number, data: { code: kind.code, httpStatus: r.status, path: path.slice(0, 200), ticketCode: r.code } },
+    error: { message: r.message, code: kind.number, data: { code: kind.code, httpStatus: r.status, path: path.slice(0, 200), ticketCode: r.code } },
   });
   res.status(r.status).json(batch ? names.map(one) : one(rest));
 }
@@ -299,13 +301,18 @@ export function ticketGate(): RequestHandler {
       cls = { ticket: true, action: "change", kind: "other" }; // unknown is never free
     }
     if (!cls.ticket) return next();
+    const control = serverControlOn();
+    // A server install with no link (or unlinked in the panel): nothing to check.
+    if (!control && !ticketsRequired()) return next();
     const needed: Needed = cls;
-    const check = serverControlOn() ? controlCheck(needed, req.body) : checkTicket(req.headers[TICKET_HEADER], needed);
+    const check = control ? controlCheck(needed, req.body) : checkTicket(req.headers[TICKET_HEADER], needed);
     check
       .then((r) => {
         if (r.ok === false) return refuse(req, res, needed, r);
         (req as any).dkTicket = r.fields;
-        next();
+        // Server control: the control server hears how it went (the desktop app reports its own).
+        if (control) withTicketResult(r.fields.nonce, res, next);
+        else next();
       })
       .catch((e) => {
         console.error("[Tickets] check failed:", e);
@@ -369,16 +376,14 @@ export function ticketFileCheck(req: Request, res: Response, next: NextFunction)
  * DESKTOP_REQUIRE_TICKETS=true, so outside desktop mode the API is exactly what it was.
  */
 export function mountTickets(app: Express): boolean {
-  if (serverControlOn()) {
-    const cfg = controlConfig();
+  if (!desktopModeOn()) {
+    // A server install: the gate is always in place, and asks only while the server is linked to a
+    // control server (in the panel, Settings → Control server, or by the installer). Linking or
+    // unlinking in the panel then works at once, without a restart.
     app.use(ticketGate());
-    if ("error" in cfg) console.error(`[ServerControl] ${cfg.error}: every deploy and change is refused until it is fixed.`);
-    else {
-      if (insecureControlUrl(cfg.url)) console.warn(`[ServerControl] WARNING: ${cfg.url} is http://, not https://. This server's control token and every approval cross the network in clear text; anyone on the way can copy the token. Allowed only because CONTROL_ALLOW_INSECURE=true.`);
-      console.log(`[ServerControl] every deploy and change is approved by ${cfg.url} first (this server: ${cfg.device})`);
-      registerInBackground(cfg);
-    }
-    return true;
+    keepControlLinkFresh();
+    void loadControlLink().then(() => announceControl());
+    return serverControlOn();
   }
   if (!ticketsRequired()) {
     if (process.env.DESKTOP_REQUIRE_TICKETS === "true") console.warn("[Tickets] DESKTOP_REQUIRE_TICKETS is set without DESKTOP_MODE=true: tickets are NOT checked.");
@@ -387,6 +392,18 @@ export function mountTickets(app: Express): boolean {
   app.use(ticketGate());
   console.log(`[Tickets] every deploy and change needs a ticket (keys: ${ticketKeysFile()}, device: ${deviceFile()})`);
   return true;
+}
+
+/** Says in the log how this server is linked, and registers it with the control server. */
+export function announceControl() {
+  if (!serverControlOn()) return;
+  const cfg = controlConfig();
+  if ("error" in cfg) console.error(`[ServerControl] ${cfg.error}: every deploy and change is refused until it is fixed.`);
+  else {
+    if (insecureControlUrl(cfg.url)) console.warn(`[ServerControl] WARNING: ${cfg.url} is http://, not https://. This server's control token and every approval cross the network in clear text; anyone on the way can copy the token. Allowed only because it was allowed on purpose.`);
+    console.log(`[ServerControl] every deploy and change is approved by ${cfg.url} first (this server: ${cfg.device})`);
+    registerInBackground(cfg);
+  }
 }
 
 // ─── WebSocket ───────────────────────────────────────────────────────────────
@@ -403,7 +420,10 @@ export async function checkWsTicket(msg: any, who: { userId?: string | null; ip?
   const r = await (control ? controlCheck(cls, msg) : checkTicket(msg?.ticket, cls)).catch(
     (): Refusal => ({ ok: false, status: 503, code: "ticket_check_failed", message: "The approval could not be checked right now, so nothing was done. Try again in a moment." })
   );
-  if (r.ok === true) return { ok: true };
+  if (r.ok === true) {
+    if (control) reportApprovedNow(r.fields.nonce);
+    return { ok: true };
+  }
   auditRefusal("ticket_refused", cls, r, { path: `/ws ${typeof msg?.type === "string" ? msg.type.slice(0, 60) : ""}`.trim(), ip: who.ip ?? null, actorId: who.userId ?? null, auth: "session" });
   return { ok: false, code: r.code, message: r.message };
 }

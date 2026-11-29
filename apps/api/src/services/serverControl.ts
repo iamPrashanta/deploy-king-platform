@@ -1,6 +1,7 @@
 import os from "node:os";
 import type { PublicKey, TicketAction } from "@dbbkp/tickets";
 import { desktopModeOn } from "./desktopKey";
+import { controlLink } from "./controlLink";
 
 /**
  * Server control: a server install that asks a Deploy King control server before it deploys or
@@ -21,7 +22,8 @@ import { desktopModeOn } from "./desktopKey";
  * Off unless SERVER_CONTROL=true (and never on a desktop machine, which has tickets of its own).
  * Fails closed: when the control server cannot be reached, nothing is deployed or changed.
  *
- * Settings, in the install's .env (the installer writes them with --control-url and --control-token):
+ * Settings: what the admin set in the panel (Settings → Control server, kept by controlLink.ts) wins;
+ * without that, the install's .env (the installer writes them with --control-url and --control-token):
  *   SERVER_CONTROL=true
  *   CONTROL_SERVER_URL   the control server, e.g. https://control.example.com
  *   CONTROL_TOKEN        dkc_… made in the admin portal (Users → a user → Tokens)
@@ -29,7 +31,20 @@ import { desktopModeOn } from "./desktopKey";
  *   DK_SERVER_NAME       optional: the name the admin sees (default: the host name)
  */
 
-export const serverControlOn = (env: NodeJS.ProcessEnv = process.env) => env.SERVER_CONTROL === "true" && !desktopModeOn(env);
+export function serverControlOn(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (desktopModeOn(env)) return false;
+  const link = controlLink();
+  if (link) return link.state === "linked";
+  return env.SERVER_CONTROL === "true";
+}
+
+/** Where the link comes from: the panel, the installer's .env, or nowhere. */
+export function controlSource(env: NodeJS.ProcessEnv = process.env): "panel" | "installer" | null {
+  if (desktopModeOn(env)) return null;
+  const link = controlLink();
+  if (link) return link.state === "linked" ? "panel" : null;
+  return env.SERVER_CONTROL === "true" ? "installer" : null;
+}
 
 /** An http:// control URL that is not this machine. */
 export function insecureControlUrl(url: string): boolean {
@@ -48,12 +63,15 @@ const DEVICE_ID = /^[A-Za-z0-9._:-]{8,80}$/;
 
 /** The settings, or what is wrong with them. */
 export function controlConfig(env: NodeJS.ProcessEnv = process.env): ControlConfig | { error: string } {
-  const url = (env.CONTROL_SERVER_URL || "").trim().replace(/\/+$/, "");
-  const token = (env.CONTROL_TOKEN || "").trim();
+  const link = controlLink();
+  const fromPanel = link?.state === "linked" ? link : null;
+  const url = (fromPanel ? fromPanel.url : env.CONTROL_SERVER_URL || "").trim().replace(/\/+$/, "");
+  const token = (fromPanel ? fromPanel.token : env.CONTROL_TOKEN || "").trim();
+  const allowInsecure = fromPanel ? fromPanel.allowInsecure : env.CONTROL_ALLOW_INSECURE === "true";
   const device = (env.DK_SERVER_ID || "").trim();
   if (!/^https?:\/\/[^\s/]+/.test(url)) return { error: "CONTROL_SERVER_URL is not set to an http(s) address" };
   // http:// sends this server's token (and the approvals) in clear text. Only for this machine, or by choice.
-  if (insecureControlUrl(url) && env.CONTROL_ALLOW_INSECURE !== "true") {
+  if (insecureControlUrl(url) && !allowInsecure) {
     return { error: "CONTROL_SERVER_URL is http://, so this server's token would cross the network in clear text. Use https://, or set CONTROL_ALLOW_INSECURE=true (installer: --control-insecure) for a test between servers you trust" };
   }
   if (!token.startsWith("dkc_")) return { error: "CONTROL_TOKEN is not a dkc_ token from the admin portal" };
@@ -73,13 +91,13 @@ export function setControlFetchForTests(f: typeof fetch | null) {
   keysCache = null;
 }
 
-async function call<T>(cfg: ControlConfig, method: "GET" | "POST", path: string, body?: unknown): Promise<ControlAnswer<T>> {
+async function call<T>(cfg: ControlConfig, method: "GET" | "POST", path: string, body?: unknown, noToken = false): Promise<ControlAnswer<T>> {
   let res: Response;
   try {
     res = await fetchImpl(cfg.url + path, {
       method,
       headers: {
-        ...(path === "/v1/keys" ? {} : { authorization: `Bearer ${cfg.token}` }),
+        ...(path === "/v1/keys" || noToken ? {} : { authorization: `Bearer ${cfg.token}` }),
         ...(body === undefined ? {} : { "content-type": "application/json" }),
         "user-agent": `deploy-king-server/${cfg.version || "unknown"}`,
       },
@@ -91,6 +109,7 @@ async function call<T>(cfg: ControlConfig, method: "GET" | "POST", path: string,
   } catch {
     return { ok: false, status: 503, code: "control_unreachable", message: UNREACHABLE };
   }
+  if (res.status === 204) return { ok: true, data: null as T };
   let data: any = null;
   try {
     data = await res.json();
@@ -98,10 +117,41 @@ async function call<T>(cfg: ControlConfig, method: "GET" | "POST", path: string,
   if (res.ok && data) return { ok: true, data };
   const err = data?.error;
   if (err && typeof err.code === "string") {
-    // The control server's refusal, with its own words (a blocked account, a pause message, a limit).
-    return { ok: false, status: res.status >= 500 ? 503 : 403, code: err.code.slice(0, 60), message: String(err.message ?? "").slice(0, 500) || UNREACHABLE };
+    // The control server's refusal, with its own words (a blocked account, a pause message, a limit),
+    // and, where its words are meant for the desktop app, what to do on a server.
+    const code = err.code.slice(0, 60);
+    return { ok: false, status: res.status >= 500 ? 503 : res.status === 400 ? 400 : 403, code, message: serverWording(code, String(err.message ?? "").slice(0, 500)) || UNREACHABLE };
   }
   return { ok: false, status: 503, code: "control_unreachable", message: UNREACHABLE };
+}
+
+/** What to do next on a server, after the control server's sentence (which is written for the desktop app). */
+const SERVER_NEXT: Record<string, string> = {
+  token_invalid: "Ask your admin for a new token, then replace it in Settings → Control server (or run the installer again with --control-token).",
+  device_revoked: "This server was removed from the account in the admin portal. Ask your admin to restore it, or link the server again with a new token in Settings → Control server.",
+  device_unknown: "Open Settings → Control server and link the server again.",
+};
+export function serverWording(code: string, message: string): string {
+  const next = SERVER_NEXT[code];
+  if (!next) return message;
+  return message ? `${message} ${next}` : next;
+}
+
+/** A call that is not tied to a link yet (the panel testing a token, or a free trial). */
+export async function controlRequest<T>(url: string, method: "GET" | "POST", path: string, body: unknown, token: string | null, version = ""): Promise<ControlAnswer<T>> {
+  return call<T>({ url: url.replace(/\/+$/, ""), token: token ?? "", device: "", name: "", version }, method, path, body, token === null);
+}
+
+/** GET /v1/me for this server's link: the account, its plan, and whether this server is still allowed. */
+export async function controlMe(cfg: ControlConfig): Promise<ControlAnswer<{ account: { email: string; name: string; status: string }; plan: { id: string; name: string }; trial?: { status: string; daysLeft: number; endsAt: string } | null }>> {
+  return call(cfg, "GET", `/v1/me?device=${encodeURIComponent(cfg.device)}`);
+}
+
+/** How an approved action went (POST /v1/events/:nonce/result). Best effort: never throws. */
+export async function reportResult(cfg: ControlConfig, nonce: string, result: { status: "ok" | "failed" | "cancelled"; durationMs?: number; errorCode?: string }): Promise<boolean> {
+  if (!/^[0-9a-f]{32}$/.test(nonce)) return false;
+  const r = await call(cfg, "POST", `/v1/events/${nonce}/result`, { status: result.status, ...(typeof result.durationMs === "number" ? { durationMs: Math.max(0, Math.round(result.durationMs)) } : {}), ...(result.errorCode ? { errorCode: result.errorCode.slice(0, 100) } : {}) }).catch(() => null);
+  return !!r && (r.ok || r.status === 404 /* the control server no longer knows it */);
 }
 
 // ─── Public keys ─────────────────────────────────────────────────────────────

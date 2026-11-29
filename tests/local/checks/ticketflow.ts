@@ -137,7 +137,7 @@ async function main() {
   const mutate = (name: string, input: unknown, o: Opts = {}) => call("POST", `/trpc/${name}`, { ...o, body: input });
   /** The refusal code of a REST or MCP answer, or of a tRPC one. */
   const code = (r: { status: number; json: any }) => r.json?.error?.code ?? null;
-  const trpcCode = (r: { status: number; json: any }) => (r.json?.error?.data?.code === "FORBIDDEN" && String(r.json.error.message).startsWith(r.json.error.data.ticketCode + ": ") ? r.json.error.data.ticketCode : null);
+  const trpcCode = (r: { status: number; json: any }) => (r.json?.error?.data?.code === "FORBIDDEN" && !String(r.json.error.message).startsWith(r.json.error.data.ticketCode + ":") ? r.json.error.data.ticketCode : null);
   const refused = (r: { status: number; json: any }, c: string) => r.status === 403 && trpcCode(r) === c;
   const show = (r: { status: number; json: any }) => `${r.status} ${JSON.stringify(r.json)}`;
 
@@ -163,7 +163,7 @@ async function main() {
     const client = await import(createRequire(root + "/../panel/package.json").resolve("@trpc/client"));
     const trpc: any = client.createTRPCProxyClient({ links: [client.httpBatchLink({ url: base + "/trpc", headers: () => ({ authorization: session }) })] });
     const err: any = await trpc.sites.envSet.mutate(setVar("CLIENT")).then(() => null, (e: any) => e);
-    pass(err?.data?.code === "FORBIDDEN" && String(err?.message).startsWith("ticket_required: ") && err.data.ticketCode === "ticket_required", "the panel's own tRPC client reads the refusal as a FORBIDDEN error", `${err?.data?.code} ${err?.message}`);
+    pass(err?.data?.code === "FORBIDDEN" && !String(err?.message).startsWith("ticket_required") && String(err?.message).length > 10 && err.data.ticketCode === "ticket_required", "the panel's own tRPC client reads the refusal as a FORBIDDEN error: the sentence alone, the code in data", `${err?.data?.code} ${err?.message}`);
     const list = await trpc.sites.list.query();
     pass(Array.isArray(list) && list.length === 1, "and its queries go through without a ticket");
   } catch (e: any) {
