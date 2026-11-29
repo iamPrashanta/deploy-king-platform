@@ -16,6 +16,10 @@ import { WorkersTab } from "@/components/AppWorkers";
 
 type Tab = "deployments" | "logs" | "variables" | "workers" | "jobs" | "settings";
 
+/** What started a deploy, in words. */
+const TRIGGER: Record<string, string> = { manual: "Manual", webhook: "Git push", rollback: "Rollback", reconcile: "Automatic restart", preview: "Preview" };
+const triggerText = (t: string | null | undefined) => (t ? TRIGGER[t] ?? t : "");
+
 // ── Build log ────────────────────────────────────────────────────────────────
 function LogView({ text, follow }: { text: string; follow: boolean }) {
   const ref = useRef<HTMLPreElement>(null);
@@ -24,7 +28,7 @@ function LogView({ text, follow }: { text: string; follow: boolean }) {
   }, [text, follow]);
   const lines = useMemo(() => (text || "").split("\n").slice(-4000), [text]);
   return (
-    <pre className="log" ref={ref} style={{ maxHeight: 560 }}>
+    <pre className="log" ref={ref} style={{ maxHeight: 560 }} aria-live={follow ? "polite" : undefined}>
       {lines.map((l, i) => {
         const m = l.match(/^\[(\d{4}-\d\d-\d\dT[\d:.]+Z)\] (.*)$/);
         const msg = m ? m[2] : l;
@@ -36,6 +40,7 @@ function LogView({ text, follow }: { text: string; follow: boolean }) {
           </div>
         );
       })}
+      {follow && <span className="log-cursor" aria-hidden />}
     </pre>
   );
 }
@@ -143,11 +148,11 @@ function Deployments({ site, selectedId, onSelect }: { site: any; selectedId: st
 
   const d = dep.data as any;
   return (
-    <div className="grid" style={{ gridTemplateColumns: "minmax(0, 330px) minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
+    <div className="grid deploy-split">
       <div className="card" style={{ overflow: "hidden" }}>
-        <div className="list" style={{ maxHeight: 640, overflowY: "auto" }}>
+        <div className="list deploy-list">
           {list.data.map((x: any) => (
-            <button key={x.id} onClick={() => onSelect(x.id)} style={{ display: "block", width: "100%", textAlign: "left", padding: "11px 14px", background: x.id === current ? "var(--active)" : undefined }}>
+            <button key={x.id} onClick={() => onSelect(x.id)} className={cx("deploy-item", x.id === current && "on")} aria-current={x.id === current ? "true" : undefined}>
               <div className="row">
                 <StatusBadge status={x.status} />
                 {x.id === activeId && <span className="badge square ok tiny" style={{ height: 18 }}>Live</span>}
@@ -157,7 +162,7 @@ function Deployments({ site, selectedId, onSelect }: { site: any; selectedId: st
                 {x.commitSha && <span className="mono faint" style={{ marginRight: 6 }}>{x.commitSha.slice(0, 7)}</span>}
                 {x.commitMessage || (x.trigger === "rollback" ? "Rollback" : "Deploy")}
               </div>
-              <div className="faint tiny" style={{ marginTop: 2 }}>{x.trigger}{x.durationMs ? ` · ${duration(x.durationMs)}` : ""}{x.runtime ? ` · ${RUNTIME[x.runtime] ?? x.runtime}` : ""}</div>
+              <div className="faint tiny" style={{ marginTop: 2 }}>{triggerText(x.trigger)}{x.durationMs ? ` · ${duration(x.durationMs)}` : ""}{x.runtime ? ` · ${RUNTIME[x.runtime] ?? x.runtime}` : ""}</div>
             </button>
           ))}
         </div>
@@ -185,7 +190,7 @@ function Deployments({ site, selectedId, onSelect }: { site: any; selectedId: st
                 <span>Started {timeAgo(d.startedAt || d.createdAt)}</span>
                 {d.durationMs && <span>Took {duration(d.durationMs)}</span>}
                 {d.port && <span>Port {d.port}</span>}
-                <span>Trigger: {d.trigger}</span>
+                <span>{triggerText(d.trigger)}</span>
               </div>
             </div>
             {d.status === "waiting_input" && d.prompt && <PromptCard deployment={d} onAnswered={() => dep.refetch()} />}
