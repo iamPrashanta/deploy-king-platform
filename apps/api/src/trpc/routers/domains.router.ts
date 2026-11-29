@@ -122,11 +122,14 @@ async function ownDomain(ctx: Context, id: string) {
   return { d, site };
 }
 
-/** When the primary goes, the next name takes its place: the bare domain before www, an alias before a redirect. */
-async function promoteNext(siteId: string) {
+/**
+ * When the primary goes, the next name takes its place: its www partner first (example.com and
+ * www.example.com are one site to people), then another name that serves the app, then any.
+ */
+async function promoteNext(siteId: string, removed: string) {
   const rest = await domainsOf([siteId]);
   if (!rest.length || rest.some((d) => d.role === "primary")) return;
-  const pick = rest.find((d) => d.role === "alias" && !d.hostname.startsWith("www.")) ?? rest.find((d) => d.role === "alias") ?? rest[0]!;
+  const pick = rest.find((d) => isWwwPair(d.hostname, removed)) ?? rest.find((d) => d.role === "alias" && !d.hostname.startsWith("www.")) ?? rest.find((d) => d.role === "alias") ?? rest[0]!;
   await db.update(siteDomains).set({ role: "primary", updatedAt: new Date() }).where(eq(siteDomains.id, pick.id));
 }
 
@@ -245,7 +248,7 @@ export const domainsRouter = router({
       const { d, site } = await ownDomain(ctx, input.id);
       const cloudflareProblem = await removeCloudflareRecord(d);
       await db.delete(siteDomains).where(eq(siteDomains.id, d.id));
-      if (d.role === "primary") await promoteNext(site.id);
+      if (d.role === "primary") await promoteNext(site.id, d.hostname);
       await writeRoutes();
       logAudit("domain_remove", {
         actorId: ctx.user!.sub,
