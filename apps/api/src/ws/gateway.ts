@@ -43,6 +43,7 @@ import { hasPermission, PERMISSIONS } from "../utils/rbac";
 import { ExecutionBroker } from "@dbbkp/runner";
 import { handleSshMessage, closeSocketSessions, startSshHousekeeping } from "./ssh";
 import { checkWsTicket } from "../services/tickets";
+import { clientAddress } from "../services/clientAddress";
 
 const docker = new Docker();
 
@@ -279,7 +280,7 @@ export function setupWebSocketGateway(httpServer: HttpServer) {
 
       // On a desktop machine that requires tickets, the message that opens a terminal (terminal.open,
       // ssh.open) carries a `change` ticket as `ticket`, or it is refused. Does nothing otherwise.
-      const ticket = await checkWsTicket(msg, { userId: user!.sub, ip: (req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0] || req.socket.remoteAddress || null });
+      const ticket = await checkWsTicket(msg, { userId: user!.sub, ip: clientAddress(req) });
       if (ticket.ok === false) {
         ws.send(
           JSON.stringify(
@@ -381,7 +382,7 @@ export function setupWebSocketGateway(httpServer: HttpServer) {
 
       // ── terminals on connected servers (Servers & SSH, see ws/ssh.ts) ─────
       else if (typeof type === "string" && type.startsWith("ssh.")) {
-        const ip = (req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0] || req.socket.remoteAddress || null;
+        const ip = clientAddress(req);
         await handleSshMessage(ws, user!, msg, ip);
       }
 

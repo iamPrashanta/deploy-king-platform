@@ -9,6 +9,7 @@ import { logAudit } from "@dbbkp/audit";
 import { issueSession } from "../../services/team";
 import * as twoStep from "../../services/twofactor";
 import { limited } from "../../services/ratelimit";
+import { checkPassword } from "../../services/signin";
 
 // ─── UTILITIES ───────────────────────────────────────────────────────────────
 
@@ -45,21 +46,16 @@ export const authRouter = router({
    *  - the team requires it and it is not set up: { step: "setup", challenge }, then setupStart and setupConfirm.
    */
   login: publicProcedure
-    .input(z.object({ username: z.string(), password: z.string() }))
-    .mutation(({ ctx, input }) =>
-      // Wrong passwords from one address are limited (services/ratelimit.ts).
-      limited("password", ctx.ip, async () => {
-        const [user] = await db.select().from(users).where(eq(users.username, input.username)).limit(1);
-        if (!user) throw new TRPCError({ code: "UNAUTHORIZED", message: "Invalid credentials" });
-
-        const valid = await bcrypt.compare(input.password, user.passwordHash);
-        if (!valid) throw new TRPCError({ code: "UNAUTHORIZED", message: "Invalid credentials" });
-        if (user.suspendedAt) throw new TRPCError({ code: "FORBIDDEN", message: "This account is suspended. Ask the owner of this panel." });
-        const next = await twoStep.nextStep(user);
-        if (next !== "none") return { step: next, challenge: twoStep.signChallenge(user.id, next) };
-        return issueSession(user, { ip: ctx.ip, userAgent: ctx.userAgent, method: "password" });
-      })
-    ),
+    // device: the "known device" token this browser got at an earlier sign-in (services/signin.ts)
+    .input(z.object({ username: z.string().max(200), password: z.string().max(500), device: z.string().max(300).optional() }))
+    .mutation(async ({ ctx, input }) => {
+      // Wrong passwords are limited per address and per account (services/signin.ts).
+      const user = await checkPassword(input.username, input.password, { ip: ctx.ip, device: input.device });
+      if (user.suspendedAt) throw new TRPCError({ code: "FORBIDDEN", message: "This account is suspended. Ask the owner of this panel." });
+      const next = await twoStep.nextStep(user);
+      if (next !== "none") return { step: next, challenge: twoStep.signChallenge(user.id, next) };
+      return issueSession(user, { ip: ctx.ip, userAgent: ctx.userAgent, method: "password" });
+    }),
 
   /** The second step: a code from the authenticator app, or a recovery code. Five wrong codes lock it for 15 minutes. */
   loginCode: publicProcedure
@@ -103,10 +99,18 @@ export const authRouter = router({
     return user;
   }),
 
-  // Change Password
+  // Change Password. The current password is asked for (a stolen session must not be able to lock the
+  // owner out), except in the forced change right after the first sign-in, where it was just typed.
   changePassword: protectedProcedure
-    .input(z.object({ newPassword: z.string().min(8) }))
+    .input(z.object({ newPassword: z.string().min(12, "Use at least 12 characters.").max(200), currentPassword: z.string().max(500).optional() }))
     .mutation(async ({ ctx, input }) => {
+      if (ctx.apiToken) throw new TRPCError({ code: "FORBIDDEN", message: "The password can only be changed in the panel." });
+      const [me] = await db.select({ hash: users.passwordHash, must: users.mustChangePassword }).from(users).where(eq(users.id, ctx.user.sub)).limit(1);
+      if (!me) throw new TRPCError({ code: "UNAUTHORIZED" });
+      if (!me.must) {
+        if (!input.currentPassword || !(await bcrypt.compare(input.currentPassword, me.hash))) throw new TRPCError({ code: "BAD_REQUEST", message: "Your current password is not right." });
+      }
+      if (await bcrypt.compare(input.newPassword, me.hash)) throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a new password, not the one you have now." });
       const passwordHash = await bcrypt.hash(input.newPassword, 12);
       
       // 1. Update Password & Flag

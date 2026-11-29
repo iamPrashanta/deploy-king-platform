@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { hasPermission } from "../utils/rbac";
 
 import { JWT_SECRET } from "../config";
+import { clientAddress } from "../services/clientAddress";
 
 export type Context = {
   user: { 
@@ -23,7 +24,7 @@ export type Context = {
 };
 
 export function createContext({ req }: { req: any }): Context {
-  const ip = req.headers["x-forwarded-for"]?.split(",")[0] || req.socket.remoteAddress || null;
+  const ip = clientAddress(req);
   const header = req.headers?.authorization as string | undefined;
   const userAgent = typeof req.headers?.["user-agent"] === "string" ? (req.headers["user-agent"] as string).slice(0, 500) : null;
 

@@ -107,8 +107,11 @@ async function main() {
   const [first] = await db.select().from(users);
   pass(first?.username === "admin" && first.mustChangePassword === true && (await bcrypt.compare(FIRST, first.passwordHash)), "the first start makes an admin that must change its first password");
   const login1 = await post("/api/auth/login", undefined, { username: "admin", password: FIRST });
-  const stuck = (await verifyToken(((await login1.json()) as any).token))!;
+  const stuckToken = ((await login1.json()) as any).token;
+  const sp: any = (await import("jsonwebtoken")).default.decode(stuckToken);
+  const stuck = { sub: sp.sub, sid: sp.sid, username: sp.username, role: sp.role };
   pass(login1.ok && (await refusedFor(() => callerFor(stuck).sites.list())) === "PASSWORD_ROTATION_REQUIRED", "signed in with that password, it can do nothing before the change (as on a server)");
+  pass((await verifyToken(stuckToken)) === null, "and the REST routes and the WebSocket refuse that session too");
 
   const r3 = await post("/api/desktop/session", `Desktop ${KEY}`);
   const b3 = (await r3.json()) as any;

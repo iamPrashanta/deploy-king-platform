@@ -26,6 +26,8 @@ function LoginForm() {
 
   const signedIn = (data: any) => {
     localStorage.setItem("token", data.token);
+    // "This browser signed in before": it keeps its own limit on wrong passwords (hardening).
+    if (typeof data.device === "string") localStorage.setItem("dk-device", data.device);
     if (recovery && typeof data.recoveryLeft === "number") toast.warning(`${data.recoveryLeft} recovery code${data.recoveryLeft === 1 ? "" : "s"} left. Make new ones in Settings › Sign-in.`);
     router.push(data.user?.mustChangePassword ? "/setup/password" : "/");
   };
@@ -99,7 +101,7 @@ function LoginForm() {
             onSubmit={(e) => {
               e.preventDefault();
               setError("");
-              login.mutate({ username: username.trim(), password });
+              login.mutate({ username: username.trim(), password, device: localStorage.getItem("dk-device") ?? undefined });
             }}
           >
             <div className="field">

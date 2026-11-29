@@ -68,6 +68,27 @@ async function main() {
   await Z.extractProjectZip(gp, path.join(tmp, "site-good"));
   pass(fs.existsSync(path.join(tmp, "site-good", "package.json")) && fs.existsSync(path.join(tmp, "site-good", "src", "a.js")), "a good archive unpacks, its single top folder unwrapped");
 
+  // ── Client address and the known-device token ──────────────────────────────
+  const CA = await import(root + "/src/services/clientAddress");
+  const rq = (sock: string, xff?: string) => ({ headers: xff ? { "x-forwarded-for": xff } : {}, socket: { remoteAddress: sock } });
+  pass(CA.clientAddress(rq("203.0.113.9", "1.2.3.4")) === "203.0.113.9", "a client on the internet cannot choose its address with X-Forwarded-For");
+  pass(CA.clientAddress(rq("172.18.0.5", "1.2.3.4, 203.0.113.9")) === "203.0.113.9", "behind the panel or Traefik, the address the proxy added (the last one) counts, not the first");
+  pass(CA.clientAddress(rq("::ffff:127.0.0.1", "not-an-ip")) === "::ffff:127.0.0.1", "a header that is not an address is ignored");
+  process.env.JWT_SECRET ||= "unit-test-secret-unit-test-secret";
+  const S = await import(root + "/src/services/signin");
+  const dev = S.newDeviceToken("11111111-1111-1111-1111-111111111111");
+  pass(S.deviceOwner(dev) === "11111111-1111-1111-1111-111111111111", "a known-device token names the account it was made for");
+  pass(S.deviceOwner(dev.replace(/.$/, (c: string) => (c === "A" ? "B" : "A"))) === null && S.deviceOwner("dkd_22222222-2222-2222-2222-222222222222.x.y") === null, "a changed or made-up one is not accepted");
+  pass(S.accountKey("Owner", undefined, "u1") === "account:owner" && S.accountKey("owner", dev, "11111111-1111-1111-1111-111111111111").startsWith("device:") && S.accountKey("owner", dev, "someone-else") === "account:owner", "wrong passwords count per account, except from a browser that signed in to THAT account before");
+  const RL = await import(root + "/src/services/ratelimit");
+  RL.resetLimitsForTests();
+  const t0 = Date.now();
+  for (let i = 0; i < 10; i++) RL.noteFailure("account", "account:owner", t0);
+  const blocked = (key: string, at: number) => { try { RL.checkLimit("account", key, at); return false; } catch { return true; } };
+  pass(blocked("account:owner", t0 + 1000) && !blocked("device:abc", t0 + 1000), "10 wrong passwords stop that account, and a known browser still gets in");
+  pass(!blocked("account:owner", t0 + 16 * 60_000), "and the limit ends after 15 minutes: nobody is locked out for good");
+  RL.resetLimitsForTests();
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(failed ? `${failed} FAILED` : "hardening holds");
   process.exit(failed ? 1 : 0);

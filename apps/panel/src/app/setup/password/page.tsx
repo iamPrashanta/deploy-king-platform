@@ -39,7 +39,7 @@ export default function PasswordSetupPage() {
             onSubmit={(e) => {
               e.preventDefault();
               setError("");
-              if (password.length < 8) return setError("Use at least 8 characters.");
+              if (password.length < 12) return setError("Use at least 12 characters.");
               if (password !== confirm) return setError("The two passwords are different.");
               changePassword.mutate({ newPassword: password });
             }}
@@ -47,7 +47,7 @@ export default function PasswordSetupPage() {
             <div className="field">
               <label className="label">New password</label>
               <input className="input" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus required />
-              <div className="hint">At least 8 characters.</div>
+              <div className="hint">At least 12 characters.</div>
             </div>
             <div className="field">
               <label className="label">Repeat it</label>
