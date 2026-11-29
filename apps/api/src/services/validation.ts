@@ -1,5 +1,6 @@
 import path from "node:path";
 import { SITES_ROOT } from "../config";
+import { assertReachable, BlockedAddressError } from "@dbbkp/security";
 
 /** RFC 1123 hostname, at least two labels (example.com, app.example.co.uk, site.test.local). */
 const HOSTNAME_RE = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -25,6 +26,43 @@ export function isValidRepoUrl(url: string): boolean {
   if (/^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$/.test(url)) return true; // git@github.com:org/repo.git
   return false;
 }
+
+/** The host of a git URL (https://host/..., ssh://user@host/..., user@host:path), or null. */
+export function repoHost(url: string): string | null {
+  const scp = /^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):/.exec(url);
+  if (scp) return scp[1]!.toLowerCase();
+  try {
+    return new URL(url).hostname.replace(/^\[|\]$/g, "").toLowerCase() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where a repository may be cloned from. Never a cloud metadata or link-local address; a private or
+ * loopback address (the platform's own services, other apps) only for admins, or for everyone with
+ * DK_GIT_ALLOW_PRIVATE=true (a team with its own Git server on the local network).
+ * Returns a reason when it is not allowed.
+ */
+export async function repoUrlProblem(url: string, opts: { isAdmin: boolean }): Promise<string | null> {
+  if (!isValidRepoUrl(url)) return "Repository URL must be an https:// or ssh git URL";
+  const host = repoHost(url);
+  if (!host) return "Repository URL must name a host";
+  try {
+    await assertReachable(host, { allowPrivate: opts.isAdmin || process.env.DK_GIT_ALLOW_PRIVATE === "true" });
+  } catch (e) {
+    if (e instanceof BlockedAddressError) return e.message;
+    throw e;
+  }
+  return null;
+}
+
+/**
+ * Settings for every git command run on a URL a user gave: only https and ssh (also for submodules),
+ * and no redirects, so a server cannot send the clone to an internal address after the check.
+ */
+export const GIT_SAFE_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "https:ssh" } as const;
+export const GIT_SAFE_ARGS = ["-c", "http.followRedirects=false", "-c", "protocol.file.allow=never"] as const;
 
 export function isValidBranch(branch: string): boolean {
   return /^[A-Za-z0-9._\/-]{1,100}$/.test(branch) && !branch.startsWith("-") && !branch.includes("..");

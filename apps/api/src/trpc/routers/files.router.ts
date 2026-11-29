@@ -6,19 +6,14 @@ import { PERMISSIONS } from "../../utils/rbac";
 import { requireSite, visibleSites } from "../../services/team";
 import { db, backups, deployments, sites, type Site } from "@dbbkp/db";
 import { logAudit } from "@dbbkp/audit";
-import { VolumeError, folderBytes, realInsideRoot, volumeDir } from "@dbbkp/backup";
+import { VolumeError, folderBytes, readFileNoFollow, realInsideRoot, volumeDir, writeFileNoFollow } from "@dbbkp/backup";
 import fs from "fs-extra";
 import path from "path";
 
-// Utility to ensure we don't traverse out of the docRoot
-function getSafePath(docRoot: string, requestPath: string): string {
-  const root = path.resolve(docRoot);
-  const safePath = path.resolve(root, "." + path.posix.normalize("/" + requestPath.replace(/\\/g, "/")));
-  // "startsWith(root)" alone would also accept a sibling folder such as <root>-other.
-  if (safePath !== root && !safePath.startsWith(root + path.sep)) {
-    throw new Error("Path traversal blocked");
-  }
-  return safePath;
+// A path inside the app's source folder, after symbolic links: a cloned repository may hold a link such as
+// `leak -> /proc/self/environ`, and following it would hand the API's own secrets to whoever opens it.
+async function getSafePath(docRoot: string, requestPath: string): Promise<string> {
+  return inside(docRoot, requestPath);
 }
 
 // Source files can hold secrets and writing them changes the app, so every call needs the right to deploy
@@ -142,7 +137,9 @@ export const filesRouter = router({
         throw new TRPCError({ code: "CONFLICT", message: "The file changed since you opened it. Open it again to see the new version." });
       }
       await fs.ensureDir(path.dirname(file));
-      await fs.writeFile(file + ".dk-part", input.content);
+      // The app can write into its volumes too: never follow a link it left at the temporary name.
+      await fs.remove(file + ".dk-part");
+      await writeFileNoFollow(file + ".dk-part", input.content);
       await fs.rename(file + ".dk-part", file);
       const after = await fs.stat(file);
       audit(ctx, "file_edit", r.site, input.volume, relOf(r.root, file), { bytes: after.size, created: !st });
@@ -178,7 +175,7 @@ export const filesRouter = router({
     .query(async ({ input, ctx }) => {
       const site = await requireSite(ctx.user!, input.siteId);
 
-      const targetPath = getSafePath(site.docRoot, input.directory);
+      const targetPath = await getSafePath(site.docRoot, input.directory);
 
       if (!await fs.pathExists(targetPath)) {
         throw new Error("Directory does not exist");
@@ -203,19 +200,16 @@ export const filesRouter = router({
     .query(async ({ input, ctx }) => {
       const site = await requireSite(ctx.user!, input.siteId);
 
-      const targetPath = getSafePath(site.docRoot, input.filePath);
+      const targetPath = await getSafePath(site.docRoot, input.filePath);
 
       if (!await fs.pathExists(targetPath)) {
         throw new Error("File does not exist");
       }
 
-      const stat = await fs.stat(targetPath);
-      if (stat.size > 5 * 1024 * 1024) { // 5MB limit for inline viewing
-        throw new Error("File too large to view in editor (max 5MB).");
-      }
-
-      const content = await fs.readFile(targetPath, "utf-8");
-      return content;
+      const content = await readFileNoFollow(targetPath, 5 * 1024 * 1024).catch((e) => {
+        throw new TRPCError({ code: "BAD_REQUEST", message: e instanceof VolumeError ? e.message : "This file cannot be opened here." });
+      });
+      return content.toString("utf-8");
     }),
 
   writeFile: fileProcedure
@@ -223,10 +217,10 @@ export const filesRouter = router({
     .mutation(async ({ input, ctx }) => {
       const site = await requireSite(ctx.user!, input.siteId);
 
-      const targetPath = getSafePath(site.docRoot, input.filePath);
+      const targetPath = await getSafePath(site.docRoot, input.filePath);
 
       await fs.ensureDir(path.dirname(targetPath));
-      await fs.writeFile(targetPath, input.content);
+      await writeFileNoFollow(targetPath, input.content);
       logAudit("file_edit", { actorId: ctx.user!.sub, targetId: site.id, targetType: "site", targetName: site.domain, metadata: { volume: null, path: input.filePath, source: true }, ip: ctx.ip ?? undefined });
 
       return { success: true };
@@ -237,7 +231,7 @@ export const filesRouter = router({
     .mutation(async ({ input, ctx }) => {
       const site = await requireSite(ctx.user!, input.siteId);
 
-      const absPath = getSafePath(site.docRoot, input.targetPath);
+      const absPath = await getSafePath(site.docRoot, input.targetPath);
 
       // Prevent deleting the root document root itself
       if (absPath === path.resolve(site.docRoot)) {

@@ -7,6 +7,7 @@ import fs from "fs-extra";
 import { db, mcpCalls, sites } from "@dbbkp/db";
 import { eq, lt } from "drizzle-orm";
 import { appRouter } from "../trpc";
+import { clientAddress } from "../services/clientAddress";
 import { scopeAllows, verifyApiToken, type TokenAuth } from "../services/apiTokens";
 import { TOOLS, TOOL_BY_NAME, ToolError, appUrl, type Tool } from "../mcp/tools";
 import { BASE_DOMAIN } from "../config";
@@ -50,7 +51,7 @@ setInterval(() => {
 }, 6 * 3600_000).unref();
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-const clientIp = (req: Request) => String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket.remoteAddress || null;
+const clientIp = (req: Request) => clientAddress(req);
 
 /** DNS-rebinding guard from the MCP spec: browsers send Origin, and only this host (or allowed ones) may call. */
 function originOk(req: Request) {

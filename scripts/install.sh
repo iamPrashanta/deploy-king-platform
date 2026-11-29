@@ -17,6 +17,9 @@
 # Server control (deploys and changes approved by a Deploy King control server first):
 #   --control-url https://control.example.com --control-token dkc_…   link this server
 #   --control-off                                                     unlink it again
+#   --control-insecure   allow an http:// control URL (its token then crosses the network in clear)
+# Apps cannot reach the cloud metadata address (169.254.169.254), which hands out this server's cloud
+# credentials. --allow-cloud-metadata lifts that (apps that use the server's instance role).
 # One command on a fresh server:
 #   curl -fsSL https://raw.githubusercontent.com/iamPrashanta/deploy-king-platform/v3.x/scripts/install.sh | sudo bash -s -- --yes
 # ==============================================================================
@@ -34,7 +37,7 @@ GHCR_PREFIX="ghcr.io/iamprashanta/deploy-king"
 INSTALL_MODE=""      # clean | existing-panel
 USER_DOMAIN=""
 ACME_EMAIL_FLAG=""
-CONTROL_URL_FLAG=""; CONTROL_TOKEN_FLAG=""; CONTROL_OFF=false
+CONTROL_URL_FLAG=""; CONTROL_TOKEN_FLAG=""; CONTROL_OFF=false; CONTROL_INSECURE=false; ALLOW_METADATA=false
 DRY_RUN=false
 FORCE=false        # install next to another control panel
 ASSUME_YES=false   # accept the plan without asking
@@ -52,6 +55,8 @@ while [[ $# -gt 0 ]]; do
     --control-url)   need_value "$1" "${2:-}"; CONTROL_URL_FLAG="$2";   shift 2 ;;
     --control-token) need_value "$1" "${2:-}"; CONTROL_TOKEN_FLAG="$2"; shift 2 ;;
     --control-off)   CONTROL_OFF=true; shift ;;
+    --control-insecure) CONTROL_INSECURE=true; shift ;;
+    --allow-cloud-metadata) ALLOW_METADATA=true; shift ;;
     --images)   need_value "$1" "${2:-}"; IMAGES="$2";       shift 2 ;;
     --version)  need_value "$1" "${2:-}"; WANT_VERSION="$2"; shift 2 ;;
     --ref)      need_value "$1" "${2:-}"; GIT_REF="$2";      shift 2 ;;
@@ -60,7 +65,7 @@ while [[ $# -gt 0 ]]; do
     --dry-run)  DRY_RUN=true;      shift   ;;
     --force)    FORCE=true;        shift   ;;
     --yes|-y)   ASSUME_YES=true;   shift   ;;
-    -h|--help)  sed -n '2,21p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)  sed -n '2,25p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)          echo "Unknown option: $1 (see --help)" >&2; exit 1 ;;
   esac
 done
@@ -662,6 +667,16 @@ ENVEOF
   env_set DK_ACTION_REQUESTS_DIR "$INSTALL_DIR/actions/requests"
   env_set DK_ACTION_RESULTS_DIR "$INSTALL_DIR/actions/results"
   # Server control: kept from the last run unless a flag changes it. The server's id is made once.
+  # An http:// control URL sends this server's token in clear: only with --control-insecure (or a local address).
+  WANT_CONTROL_URL="${CONTROL_URL_FLAG%/}"; [[ -z "$WANT_CONTROL_URL" ]] && WANT_CONTROL_URL="$(env_get CONTROL_SERVER_URL)"
+  if ! $CONTROL_OFF && [[ "$WANT_CONTROL_URL" == http://* ]] && ! [[ "$WANT_CONTROL_URL" =~ ^http://(localhost|127\.[0-9.]+|\[::1\])(:|/|$) ]]; then
+    if $CONTROL_INSECURE || [[ "$(env_get CONTROL_ALLOW_INSECURE)" == "true" ]]; then
+      env_set CONTROL_ALLOW_INSECURE true
+      warn "The control server address is http://, not https://. This server's control token crosses the network in clear text: anyone on the way can copy it. Use https:// for real servers."
+    else
+      err "The control server address $WANT_CONTROL_URL is http://, so this server's token would cross the network in clear text. Use an https:// address, or add --control-insecure for a test between two servers you trust."
+    fi
+  fi
   if $CONTROL_OFF; then
     env_set SERVER_CONTROL false
   elif [[ -n "$CONTROL_URL_FLAG$CONTROL_TOKEN_FLAG" ]]; then
@@ -669,6 +684,7 @@ ENVEOF
     [[ -n "$CONTROL_URL_FLAG" ]] && env_set CONTROL_SERVER_URL "${CONTROL_URL_FLAG%/}"
     [[ -n "$CONTROL_TOKEN_FLAG" ]] && env_set CONTROL_TOKEN "$CONTROL_TOKEN_FLAG"
   fi
+  $ALLOW_METADATA && env_set DK_ALLOW_CLOUD_METADATA true
   [[ -z "$(env_get DK_SERVER_ID)" ]] && env_set DK_SERVER_ID "srv-$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 20 || true)"
   # Optional overrides from the environment, e.g. a base image from a registry mirror.
   for key in DK_NODE_IMAGE DK_POSTGRES_IMAGE DK_REDIS_IMAGE DK_TRAEFIK_IMAGE; do
@@ -690,6 +706,13 @@ fi
 step "Phase 9: Installing Systemd Service"
 
 UP_FLAGS="--remove-orphans"; [[ "$IMAGES" == "ghcr" ]] && UP_FLAGS="--remove-orphans --no-build"
+# Containers (apps, builds) may not reach the cloud metadata address: from a cloud server it hands out the
+# server's own credentials. A rule in Docker's DOCKER-USER chain, put back at every start by the service.
+METADATA_RULE="DOCKER-USER -d 169.254.169.254/32 -j DROP"
+METADATA_UNIT_LINE=""
+if ! $ALLOW_METADATA && [[ "$(env_get DK_ALLOW_CLOUD_METADATA)" != "true" ]] && command -v iptables >/dev/null 2>&1; then
+  METADATA_UNIT_LINE="ExecStartPre=-/bin/sh -c 'iptables -C $METADATA_RULE 2>/dev/null || iptables -I $METADATA_RULE'"
+fi
 if $DRY_RUN; then
   dry "Would install /etc/systemd/system/dbbkp.service (starts the containers at boot)"
 elif has_systemd; then
@@ -704,6 +727,7 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=$INSTALL_DIR
+$METADATA_UNIT_LINE
 ExecStart=/usr/bin/env docker compose up -d $UP_FLAGS
 ExecStop=/usr/bin/env docker compose down
 TimeoutStartSec=900
@@ -892,6 +916,14 @@ else
     err "Some containers did not become healthy. See: cd $INSTALL_DIR && docker compose logs"
   fi
   has_systemd && systemctl start dbbkp.service >/dev/null 2>&1 || true
+  if [[ -n "$METADATA_UNIT_LINE" ]]; then
+    # shellcheck disable=SC2086
+    if iptables -C $METADATA_RULE 2>/dev/null || iptables -I $METADATA_RULE 2>>"$LOG_FILE"; then
+      ok "Apps cannot reach the cloud metadata address (169.254.169.254)"
+    else
+      warn "Could not add the firewall rule that keeps apps away from 169.254.169.254 (see $LOG_FILE)."
+    fi
+  fi
 
   # The password printed below must really work: sign in with it.
   LOGIN=$(curl -s --max-time 15 "http://127.0.0.1:$API_PORT/api/auth/login" -H 'content-type: application/json' \
@@ -934,16 +966,25 @@ if [[ "$INSTALL_MODE" == "existing-panel" ]]; then
 fi
 echo -e "  ${BOLD}User name${NC}     : ${YELLOW}${ADMIN_USER}${NC}"
 if $ADMIN_WORKS; then
-  echo -e "  ${BOLD}Admin password${NC}: ${YELLOW}${ADMIN_PASS}${NC}  (checked: it signs in. You are asked to change it.)"
+  echo -e "  ${BOLD}Admin password${NC}: ${YELLOW}${ADMIN_PASS}${NC}  (checked: it signs in. You are asked to change it, or to choose \"Change later\".)"
+  echo -e "                  It stays in ${CYAN}$INSTALL_DIR/.env${NC} (INITIAL_ADMIN_PASSWORD) if you need it again: sudo grep INITIAL_ADMIN_PASSWORD $INSTALL_DIR/.env"
 elif $DRY_RUN; then
   echo -e "  ${BOLD}Admin password${NC}: shown here after a real run"
 else
   echo -e "  ${BOLD}Admin password${NC}: the one you chose at the first sign-in (this run did not change it)."
-  echo -e "                  Forgot it? ${CYAN}docker exec dbbkp-api tsx node_modules/@dbbkp/db/src/reset-admin.ts 'new-password'${NC}"
 fi
+echo -e "  ${BOLD}Lost the password?${NC} ${CYAN}docker exec dbbkp-api tsx node_modules/@dbbkp/db/src/reset-admin.ts 'new-password-12-or-more'${NC}"
+echo -e "                  (then sign in with it; you are asked to choose a new one)"
 echo -e "  ${BOLD}Install log${NC}   : ${LOG_FILE}"
 echo -e "  ${BOLD}State file${NC}    : ${STATE_FILE}"
 echo ""
+if [[ "$TLS" != true ]]; then
+  echo -e "  ${RED}${BOLD}Not encrypted:${NC} the panel at http://${SERVER_IP}:${PANEL_PORT} uses plain HTTP. The admin password"
+  echo -e "  crosses the internet unencrypted when you sign in from another computer. Turn HTTPS on with a domain:"
+  echo -e "    ${CYAN}sudo bash install.sh --domain example.com${NC}   (point portal.example.com and *.example.com here first)"
+  echo -e "  Until then sign in only from a network you trust, and change the password once HTTPS works."
+  echo ""
+fi
 echo -e "  ${BOLD}Credentials are stored in:${NC} ${CYAN}$INSTALL_DIR/.env${NC}"
 echo -e "  ${YELLOW}Keep this file secure — it contains all secrets. Keep a copy of MASTER_KEY.${NC}"
 echo ""

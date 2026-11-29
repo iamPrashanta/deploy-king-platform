@@ -6,6 +6,7 @@ import morgan from "morgan";
 import getPort from "get-port";
 import { INTERNAL_SECRET, safeEqual } from "./config";
 import { requireAuth, requireAdmin } from "./middleware/requireAuth";
+import { corsOptions, safeErrorHandler, securityHeaders } from "./services/httpSecurity";
 
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { appRouter } from "./trpc";
@@ -40,7 +41,9 @@ import { sql } from "drizzle-orm";
 const app = express();
 
 // ─── Middleware ─────────────────────────────────────────────
-app.use(cors({ origin: true, credentials: true }));
+app.disable("x-powered-by");
+app.use(securityHeaders);
+app.use(cors(corsOptions()));
 // Keep the raw bytes: webhook signatures are computed over the exact payload GitHub sent,
 // and re-serialising the parsed JSON never reproduces it.
 app.use(express.json({
@@ -117,13 +120,7 @@ app.post("/internal/log", (req, res) => {
 });
 
 // ─── Error Handling ────────────────────────────────────────
-app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
-  console.error("[Express Error]:", err);
-  res.status(500).json({ 
-    error: "Internal Server Error", 
-    message: err.message || "An unexpected error occurred" 
-  });
-});
+app.use(safeErrorHandler);
 
 // ─── HTTP + WS Server ──────────────────────────────────────
 async function startServer() {

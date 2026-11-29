@@ -43,6 +43,7 @@ import { hasPermission, PERMISSIONS } from "../utils/rbac";
 import { ExecutionBroker } from "@dbbkp/runner";
 import { handleSshMessage, closeSocketSessions, startSshHousekeeping } from "./ssh";
 import { checkWsTicket } from "../services/tickets";
+import { clientAddress } from "../services/clientAddress";
 
 const docker = new Docker();
 
@@ -55,6 +56,8 @@ interface TermEntry {
   pty: ReturnType<typeof spawn>;
   sessionId: string;
   recording: string[];
+  /** The socket that opened it: only that socket may type into it, resize or close it. */
+  ws: WebSocket;
 }
 const terminalMap = new Map<string, TermEntry>(); // sessionId → TermEntry
 
@@ -150,7 +153,7 @@ async function openTerminal(
     rows: 24,
   });
 
-  const entry: TermEntry = { pty, sessionId, recording: [] };
+  const entry: TermEntry = { pty, sessionId, recording: [], ws };
   terminalMap.set(sessionId, entry);
 
   // Stream stdout → browser
@@ -279,7 +282,7 @@ export function setupWebSocketGateway(httpServer: HttpServer) {
 
       // On a desktop machine that requires tickets, the message that opens a terminal (terminal.open,
       // ssh.open) carries a `change` ticket as `ticket`, or it is refused. Does nothing otherwise.
-      const ticket = await checkWsTicket(msg, { userId: user!.sub, ip: (req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0] || req.socket.remoteAddress || null });
+      const ticket = await checkWsTicket(msg, { userId: user!.sub, ip: clientAddress(req) });
       if (ticket.ok === false) {
         ws.send(
           JSON.stringify(
@@ -312,7 +315,14 @@ export function setupWebSocketGateway(httpServer: HttpServer) {
             ws.send(JSON.stringify({ error: "Permission denied: node.manage", channel, id }));
             return;
           }
-        } else if (channel !== "logs") {
+        } else if (channel === "logs") {
+          // Build output of pipelines (admins only), which can hold secrets. Before, any signed-in
+          // person could subscribe to any job's output by its id.
+          if (user!.role !== "admin") {
+            ws.send(JSON.stringify({ error: "Permission denied", channel, id }));
+            return;
+          }
+        } else {
           ws.send(JSON.stringify({ error: `Unknown channel: ${channel}` }));
           return;
         }
@@ -355,8 +365,8 @@ export function setupWebSocketGateway(httpServer: HttpServer) {
         if (!canWrite) return; // Silent drop
 
         const entry = terminalMap.get(id);
-        if (entry) {
-          entry.pty.write(data ?? "");
+        if (entry && entry.ws === ws) {
+          entry.pty.write(typeof data === "string" ? data : "");
           // Update last activity for reaper
           await db
             .update(terminalSessions)
@@ -368,20 +378,21 @@ export function setupWebSocketGateway(httpServer: HttpServer) {
       // ── resize terminal ───────────────────────────────────────────────────
       else if (type === "terminal.resize") {
         const entry = terminalMap.get(id);
-        if (entry && cols && rows) {
-          entry.pty.resize(cols, rows);
+        if (entry && entry.ws === ws && cols && rows) {
+          entry.pty.resize(Math.max(20, Math.min(500, Number(cols) || 80)), Math.max(5, Math.min(200, Number(rows) || 24)));
         }
       }
 
       // ── close terminal ────────────────────────────────────────────────────
       else if (type === "terminal.close") {
+        if (terminalMap.get(id)?.ws !== ws) return;
         await closeTerminal(id, user!.sub);
         ws.send(JSON.stringify({ type: "terminal.closed", sessionId: id }));
       }
 
       // ── terminals on connected servers (Servers & SSH, see ws/ssh.ts) ─────
       else if (typeof type === "string" && type.startsWith("ssh.")) {
-        const ip = (req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0] || req.socket.remoteAddress || null;
+        const ip = clientAddress(req);
         await handleSshMessage(ws, user!, msg, ip);
       }
 
@@ -398,7 +409,17 @@ export function setupWebSocketGateway(httpServer: HttpServer) {
       onMessage(raw).catch((err) => console.error("[WS] Handler error:", err));
     }
 
+    // A socket outlives the sign-in it was opened with. Check the session again every minute, so signing
+    // out, a suspension or a password change also ends open terminals and log streams.
+    const recheck = setInterval(async () => {
+      const still = await verifyToken(token).catch(() => null);
+      if (!still) ws.close(4001, "Signed out");
+    }, 60_000);
+    recheck.unref?.();
+
     ws.on("close", () => {
+      clearInterval(recheck);
+      for (const [sid, entry] of terminalMap) if (entry.ws === ws) closeTerminal(sid, user!.sub);
       closeSocketSessions(ws);
       // Unsubscribe from all channels
       for (const [key, clients] of subscriptions) {

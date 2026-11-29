@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import { and, asc, eq, inArray, or, type SQL } from "drizzle-orm";
 import { db, sessionDevices, sessions, siteAccess, sites, users } from "@dbbkp/db";
 import { JWT_SECRET } from "../config";
+import { newDeviceToken } from "./signin";
 
 /**
  * Team access.
@@ -122,7 +123,8 @@ export async function issueSession(user: { id: string; username: string; email: 
     .values({ sessionId, userId: user.id, ip: meta.ip?.slice(0, 64) ?? null, userAgent: meta.userAgent?.slice(0, 500) ?? null, method: meta.method ?? "password" })
     .catch((e) => console.error("[Auth] could not record the sign-in device:", e?.message ?? e));
   const token = jwt.sign({ sub: user.id, sid: sessionId, username: user.username, role: user.role, mcp: !!user.mustChangePassword }, JWT_SECRET, { expiresIn: "7d" } as jwt.SignOptions);
-  return { token, user: { id: user.id, username: user.username, email: user.email, role: user.role, mustChangePassword: !!user.mustChangePassword } };
+  // device: the "known device" token the panel keeps, so this browser has its own sign-in limit (services/signin.ts)
+  return { token, device: newDeviceToken(user.id), user: { id: user.id, username: user.username, email: user.email, role: user.role, mustChangePassword: !!user.mustChangePassword } };
 }
 
 /** Invitation links carry a random token; only its hash is stored. */

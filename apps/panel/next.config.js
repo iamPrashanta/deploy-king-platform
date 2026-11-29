@@ -14,6 +14,38 @@ const nextConfig = {
   // A self-contained server in .next/standalone, for the container image.
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   outputFileTracingRoot: path.join(__dirname, "../.."),
+  // Security headers (hardening). Enforced: no framing (clickjacking), no plugins, no <base> tricks, no
+  // sniffing, no referrer. The full Content-Security-Policy (scripts, styles, connections) is sent as
+  // Report-Only first: Next.js puts inline scripts in every page, so it needs a check in a browser before
+  // it is enforced (move it to Content-Security-Policy once the console shows no reports).
+  poweredByHeader: false,
+  async headers() {
+    const fullPolicy = [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob: https://avatars.githubusercontent.com",
+      "font-src 'self' data:",
+      "connect-src 'self' ws: wss:",
+      "frame-ancestors 'none'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self' https://github.com",
+    ].join("; ");
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
+          { key: "Content-Security-Policy-Report-Only", value: fullPolicy },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
+        ],
+      },
+    ];
+  },
   async rewrites() {
     return [
       {

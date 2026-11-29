@@ -11,6 +11,7 @@ import path from "path";
 import crypto from "node:crypto";
 import * as tar from "tar";
 import { decrypt } from "@dbbkp/security";
+import { dropEscapingLinks } from "@dbbkp/backup";
 import { createBuildPlan, GENERATED_DOCKERFILE, gitAuthArgs, redactToken, resolveBuildRoot, withBuildArgs, NODE_VERSIONS, type BuildPlan } from "./deploy/detect";
 import { PassThrough } from "node:stream";
 import { fireDeployEvent } from "./automation.worker";
@@ -54,6 +55,10 @@ const KEEP_IMAGES = Math.max(1, Number(process.env.DEPLOY_KEEP_IMAGES || 5));
 const MAX_LOG_CHARS = 400_000;
 // How long a deploy waits for the user to answer a question before giving up.
 const PROMPT_TIMEOUT_MS = Number(process.env.DEPLOY_PROMPT_TIMEOUT_MS || 15 * 60_000);
+// Every app shares one network with the others and with the proxy. NET_RAW lets a container forge
+// packets on it (ARP spoofing another app's traffic, raw sockets); almost no web app needs it (ping does).
+// DK_APP_CAP_DROP=none keeps Docker's defaults; a comma list drops those capabilities instead.
+const APP_CAP_DROP = (process.env.DK_APP_CAP_DROP ?? "NET_RAW").split(",").map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z_]{2,30}$/.test(c) && c !== "NONE");
 
 type DeployJobData = {
   siteId: string;
@@ -235,8 +240,9 @@ async function prepareSource(site: Site, docRoot: string, log: DeployLog) {
     try {
       // "--" stops a hostile URL or branch being read as a git option;
       // GIT_TERMINAL_PROMPT=0 makes a private repo fail fast instead of waiting for a password.
-      await execa("git", [...gitAuthArgs(site.repoUrl, token), "clone", "--depth=1", "--single-branch", "--branch", branch, "--", site.repoUrl, docRoot], {
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      // Only https and ssh (submodules too), and no redirects: the URL's host was checked when the app was made.
+      await execa("git", ["-c", "http.followRedirects=false", "-c", "protocol.file.allow=never", ...gitAuthArgs(site.repoUrl, token), "clone", "--depth=1", "--single-branch", "--branch", branch, "--", site.repoUrl, docRoot], {
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "https:ssh" },
         timeout: 10 * 60_000,
       });
     } catch (err: any) {
@@ -248,6 +254,10 @@ async function prepareSource(site: Site, docRoot: string, log: DeployLog) {
       );
     }
     const { stdout } = await execa("git", ["log", "-1", "--format=%H%n%s"], { cwd: docRoot });
+    // A stranger's repository may hold links to files of this server (/proc/self/environ, /etc/...): the
+    // build planner would read them. Links that point inside the project are kept.
+    const dropped = await dropEscapingLinks(docRoot);
+    if (dropped.length) log.line(`Removed ${dropped.length} link${dropped.length > 1 ? "s" : ""} that point outside the project: ${dropped.slice(0, 10).join(", ")}`);
     const [sha, ...subject] = stdout.split("\n");
     return { commitSha: sha?.trim() || null, commitMessage: subject.join("\n").trim() || null };
   }
@@ -844,6 +854,7 @@ async function deploySite(job: Job<DeployJobData>) {
           PidsLimit: site.pidsLimit || 256,
           ReadonlyRootfs: site.isReadOnly || false,
           SecurityOpt: ["no-new-privileges"],
+          CapDrop: APP_CAP_DROP,
           // If the server does run out of memory, the system stops an app first, never the platform's own containers.
           OomScoreAdj: 500,
           // Keep at most 3 x 10 MB of output per app, so logs cannot fill the disk.
@@ -1075,6 +1086,7 @@ async function syncWorkers(site: Site, log: DeployLog = quietLog) {
           PidsLimit: site.pidsLimit || 256,
           ReadonlyRootfs: site.isReadOnly || false,
           SecurityOpt: ["no-new-privileges"],
+          CapDrop: APP_CAP_DROP,
           OomScoreAdj: 500,
           LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
         },

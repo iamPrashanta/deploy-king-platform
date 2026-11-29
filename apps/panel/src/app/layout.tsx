@@ -3,6 +3,7 @@ import { Inter, JetBrains_Mono } from "next/font/google";
 import TRPCProvider from "@/trpc/Provider";
 import { AuthProvider } from "@/components/AuthProvider";
 import SessionManager from "@/components/SessionManager";
+import FirstPasswordBanner from "@/components/FirstPasswordBanner";
 import Shell from "@/components/shell/Shell";
 import { ThemeProvider, themeBootScript } from "@/components/theme";
 import { Toaster } from "sonner";
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <TRPCProvider>
             <AuthProvider>
               <SessionManager />
+              <FirstPasswordBanner />
               <Shell>{children}</Shell>
               <Toaster position="bottom-right" theme="system" richColors closeButton />
             </AuthProvider>

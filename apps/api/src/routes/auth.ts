@@ -7,7 +7,9 @@ import { z } from "zod";
 import crypto from "node:crypto";
 import { logAudit } from "@dbbkp/audit";
 import { nextStep } from "../services/twofactor";
-import { checkLimit, noteFailure } from "../services/ratelimit";
+import { checkPassword } from "../services/signin";
+import { clientAddress } from "../services/clientAddress";
+import { verifyToken } from "../middleware/requireAuth";
 
 const router = Router();
 
@@ -18,28 +20,17 @@ const JWT_EXPIRES = process.env.JWT_EXPIRES || "7d";
 router.post("/login", async (req, res) => {
   try {
     const { username, password } = z.object({
-      username: z.string().min(1),
-      password: z.string().min(1),
+      username: z.string().min(1).max(200),
+      password: z.string().min(1).max(500),
     }).parse(req.body);
 
-    // The same limit on wrong passwords per address as the panel's sign-in.
-    const ip = (req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0] || req.socket.remoteAddress || null;
+    // The same limits on wrong passwords (per address and per account) as the panel's sign-in.
+    const ip = clientAddress(req);
+    let user;
     try {
-      checkLimit("password", ip);
+      user = await checkPassword(username, password, { ip, device: req.body?.device });
     } catch (e: any) {
-      return res.status(429).json({ error: e.message });
-    }
-
-    const [user] = await db.select().from(users).where(eq(users.username, username)).limit(1);
-
-    if (!user) {
-      noteFailure("password", ip);
-      return res.status(401).json({ error: "Invalid credentials" });
-    }
-
-    const valid = await bcrypt.compare(password, user.passwordHash);
-    if (!valid) {
-      noteFailure("password", ip);
+      if (e?.code === "TOO_MANY_REQUESTS") return res.status(429).json({ error: e.message });
       return res.status(401).json({ error: "Invalid credentials" });
     }
     if (user.suspendedAt) {
@@ -159,28 +150,14 @@ router.post("/register", async (req, res) => {
 });
 
 // ─── Middleware ───────────────────────────────────────────────────────────────
-export function requireAuth(req: any, res: any, next: any) {
+// The same check as everywhere else (middleware/requireAuth.ts): the token AND a live session. This file used
+// to have its own copy that only checked the token's signature, so a signed-out or suspended session kept working here.
+async function requireAuth(req: any, res: any, next: any) {
   const header = req.headers.authorization;
-  if (!header?.startsWith("Bearer ")) {
-    return res.status(401).json({ error: "No token provided" });
-  }
-  try {
-    const token = header.slice(7);
-    const payload = jwt.verify(token, JWT_SECRET);
-    req.user = payload;
-    next();
-  } catch {
-    return res.status(401).json({ error: "Invalid or expired token" });
-  }
-}
-
-export function requireAdmin(req: any, res: any, next: any) {
-  requireAuth(req, res, () => {
-    if (req.user?.role !== "admin") {
-      return res.status(403).json({ error: "Admin access required" });
-    }
-    next();
-  });
+  const user = await verifyToken(header?.startsWith("Bearer ") ? header.slice(7) : null).catch(() => null);
+  if (!user) return res.status(401).json({ error: "Invalid or expired token" });
+  req.user = user;
+  next();
 }
 
 export default router;

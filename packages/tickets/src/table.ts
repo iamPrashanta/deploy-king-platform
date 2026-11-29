@@ -39,6 +39,8 @@ export const TRPC_MUTATIONS: Readonly<Record<string, Entry>> = {
   "auth.setupStart": EXEMPT,
   "auth.setupConfirm": EXEMPT,
   "auth.changePassword": EXEMPT,
+  "auth.keepFirstPassword": EXEMPT,
+  "auth.logout": EXEMPT, // ends the caller's own session (hardening) // "Change later" for the installer's first password (hardening)
 
   // automations: workflows
   "automations.create": change("create-workflow"),

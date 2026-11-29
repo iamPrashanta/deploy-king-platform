@@ -47,16 +47,52 @@ export function insideRoot(root: string, rel: string): string {
   return full;
 }
 
-/** Like insideRoot, and also refuses a path whose real location (after symbolic links) is outside the root. */
+/**
+ * Like insideRoot, and also refuses a path whose real location (after symbolic links) is outside the root.
+ * A link that points at something that does not exist is refused too: writing "through" it would create
+ * the file wherever the link points.
+ */
 export async function realInsideRoot(root: string, rel: string): Promise<string> {
   const full = insideRoot(root, rel);
   const base = await fs.realpath(path.resolve(root));
-  // the deepest part of the path that exists decides
+  // The deepest part of the path that exists decides. lstat, not stat: a dangling link "exists" here.
   let probe = full;
-  while (!(await fs.pathExists(probe)) && probe !== base && probe.length > base.length) probe = path.dirname(probe);
-  const real = await fs.realpath(probe).catch(() => probe);
-  if (real !== base && !real.startsWith(base + path.sep)) throw new VolumeError("That path leads outside the volume.");
+  while (!(await fs.lstat(probe).catch(() => null))) {
+    const up = path.dirname(probe);
+    if (up === probe) break;
+    probe = up;
+  }
+  const real = await fs.realpath(probe).catch(() => null);
+  if (!real || (real !== base && !real.startsWith(base + path.sep))) throw new VolumeError("That path leads outside the volume.");
   return full;
+}
+
+/**
+ * Writes a file without following a symbolic link in its last part (O_NOFOLLOW), so a link planted
+ * between the check and the write cannot send the bytes somewhere else. Use after realInsideRoot.
+ */
+export async function writeFileNoFollow(file: string, content: string | Buffer): Promise<void> {
+  const c = fs.constants;
+  const fd = await fs.open(file, c.O_WRONLY | c.O_CREAT | c.O_TRUNC | ((c as any).O_NOFOLLOW ?? 0), 0o644);
+  try {
+    await fs.writeFile(fd, content);
+  } finally {
+    await fs.close(fd);
+  }
+}
+
+/** Reads a regular file without following a symbolic link in its last part. Throws for anything that is not a plain file. */
+export async function readFileNoFollow(file: string, maxBytes: number): Promise<Buffer> {
+  const c = fs.constants;
+  const fd = await fs.open(file, c.O_RDONLY | ((c as any).O_NOFOLLOW ?? 0));
+  try {
+    const st = await fs.fstat(fd);
+    if (!st.isFile()) throw new VolumeError("That is not a file.");
+    if (st.size > maxBytes) throw new VolumeError("That file is too large to open here.");
+    return await fs.readFile(fd);
+  } finally {
+    await fs.close(fd);
+  }
 }
 
 /** Total bytes under a folder (files only; links are not followed). */
@@ -83,4 +119,40 @@ export async function folderBytes(dir: string, limit = 200_000): Promise<{ bytes
   };
   const complete = await walk(dir);
   return { bytes, files, partial: !complete };
+}
+
+/**
+ * Removes every symbolic link under `root` whose target is outside `root` (or does not exist), and returns
+ * their paths relative to `root`. A cloned repository or an unpacked upload is a stranger's files: a link
+ * such as `package.json -> /proc/self/environ` would otherwise make the project check, the build planner
+ * or the Files page read the platform's own secrets. Links that stay inside the folder are kept.
+ */
+export async function dropEscapingLinks(root: string, opts: { maxEntries?: number } = {}): Promise<string[]> {
+  const base = await fs.realpath(path.resolve(root));
+  const max = opts.maxEntries ?? 500_000;
+  const removed: string[] = [];
+  let seen = 0;
+  const walk = async (dir: string): Promise<void> => {
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (++seen > max) throw new VolumeError(`There are more than ${max} files and folders here.`);
+      const p = path.join(dir, e.name);
+      if (e.isSymbolicLink()) {
+        const real = await fs.realpath(p).catch(() => null);
+        if (!real || (real !== base && !real.startsWith(base + path.sep))) {
+          await fs.remove(p);
+          removed.push(path.relative(base, p).split(path.sep).join("/"));
+        }
+      } else if (e.isDirectory() && e.name !== ".git") {
+        await walk(p);
+      }
+    }
+  };
+  await walk(base);
+  return removed;
 }

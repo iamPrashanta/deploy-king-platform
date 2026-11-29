@@ -21,7 +21,7 @@ const TRPC_DELETE = [
   "sites.delete", "system.cleanup", "system.cleanupRemove", "team.remove", "workers.delete",
 ];
 const TRPC_EXEMPT = [
-  "auth.login", "auth.loginCode", "auth.setupStart", "auth.setupConfirm", "auth.changePassword",
+  "auth.login", "auth.loginCode", "auth.setupStart", "auth.setupConfirm", "auth.changePassword", "auth.keepFirstPassword", "auth.logout",
   "twoFactor.start", "twoFactor.confirm", "twoFactor.disable", "twoFactor.newRecoveryCodes",
   "team.accept", "team.requestAccess", "git.inspect",
 ];
@@ -54,7 +54,7 @@ test("every tRPC mutation in the table has the class written here, alone and in 
 
 test("how many of each class (a new mutation changes these numbers on purpose)", () => {
   const count = (a: string) => Object.keys(TRPC_MUTATIONS).filter((n) => expectedTrpc(n) === a).length;
-  assert.deepEqual({ total: Object.keys(TRPC_MUTATIONS).length, deploy: count("deploy"), change: count("change"), delete: count("delete"), exempt: count("exempt") }, { total: 134, deploy: 4, change: 96, delete: 22, exempt: 12 });
+  assert.deepEqual({ total: Object.keys(TRPC_MUTATIONS).length, deploy: count("deploy"), change: count("change"), delete: count("delete"), exempt: count("exempt") }, { total: 136, deploy: 4, change: 96, delete: 22, exempt: 14 });
   assert.equal(Object.keys(MCP_TOOLS).length, 29);
   assert.equal(Object.values(MCP_TOOLS).filter((e) => e === "exempt").length, 16);
 });

@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { hasPermission } from "../utils/rbac";
 
 import { JWT_SECRET } from "../config";
+import { clientAddress } from "../services/clientAddress";
 
 export type Context = {
   user: { 
@@ -23,7 +24,7 @@ export type Context = {
 };
 
 export function createContext({ req }: { req: any }): Context {
-  const ip = req.headers["x-forwarded-for"]?.split(",")[0] || req.socket.remoteAddress || null;
+  const ip = clientAddress(req);
   const header = req.headers?.authorization as string | undefined;
   const userAgent = typeof req.headers?.["user-agent"] === "string" ? (req.headers["user-agent"] as string).slice(0, 500) : null;
 
@@ -55,6 +56,8 @@ const t = initTRPC.context<Context>().create();
 
 export const router = t.router;
 export const publicProcedure = t.procedure;
+
+const FIRST_PASSWORD_PATHS = new Set(["auth.changePassword", "auth.firstPassword", "auth.keepFirstPassword"]);
 
 export const protectedProcedure = t.procedure.use(async ({ ctx, next, path }) => {
   if (!ctx.user) {
@@ -96,7 +99,8 @@ export const protectedProcedure = t.procedure.use(async ({ ctx, next, path }) =>
     ctx.user.role = sessionWithUser.role;
 
     // 2. Mandatory Password Rotation Enforcement (Real-time DB check)
-    if (sessionWithUser.mustChangePassword && path !== "auth.changePassword") {
+    // What the first-password screen itself needs is open while the change is owed.
+    if (sessionWithUser.mustChangePassword && !FIRST_PASSWORD_PATHS.has(path)) {
       throw new TRPCError({ 
         code: "FORBIDDEN", 
         message: "PASSWORD_ROTATION_REQUIRED" 

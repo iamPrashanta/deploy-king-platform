@@ -1,68 +1,33 @@
-import { db } from "./index";
-import { users, sessions, auditLogs } from "./schema";
-import bcrypt from "bcryptjs";
-import { eq } from "drizzle-orm";
-import crypto from "node:crypto";
+import { db, queryClient } from "./index";
+import { ResetError, resetAdminPassword } from "./resetAdmin";
 
 /**
- * CLI Utility to reset the admin password.
- * Usage: tsx src/reset-admin.ts [new_password]
+ * Resets an admin's password from the server's shell:
+ *   docker exec dbbkp-api tsx node_modules/@dbbkp/db/src/reset-admin.ts 'new-password' [user name]
+ * Without a user name: the owner (the first admin). The password is not printed back. The admin signs in
+ * with it and is then asked to choose a new one. Exits with 1 when nothing was changed.
  */
-async function resetAdmin() {
-  const newPassword = process.argv[2];
-  
+async function main() {
+  const [newPassword, username] = process.argv.slice(2);
   if (!newPassword) {
-    console.error("\n❌ Error: No password provided.");
-    console.log("Usage: pnpm db:reset-admin <new_password>\n");
-    process.exit(1);
+    console.error("Usage: tsx node_modules/@dbbkp/db/src/reset-admin.ts 'new-password' [user name]");
+    return 1;
   }
-
-  console.log(`\n🔐 Resetting admin password...`);
-
   try {
-    const passwordHash = await bcrypt.hash(newPassword, 12);
-
-    // 1. Update Admin User
-    const [admin] = await db
-      .update(users)
-      .set({ 
-        passwordHash, 
-        mustChangePassword: false, // CLI reset overrides mandatory change
-        updatedAt: new Date()
-      })
-      .where(eq(users.username, "admin"))
-      .returning();
-
-    if (!admin) {
-      console.error("❌ Error: Admin user not found in database.");
-      process.exit(1);
-    }
-
-    // 2. Security Audit
-    await db.insert(auditLogs).values({
-      type: "security",
-      userId: admin.id,
-      event: "Admin password reset via CLI (root access).",
-      ip: "127.0.0.1",
-    });
-
-    // 3. Revoke all active sessions for this user (Security)
-    await db.delete(sessions).where(eq(sessions.userId, admin.id));
-
-    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    console.log("✅ ADMIN PASSWORD RESET SUCCESSFUL");
-    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    console.log(`  Username: admin`);
-    console.log(`  Password: ${newPassword}`);
-    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    console.log("ℹ️  All active admin sessions have been revoked.");
-    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
-
-  } catch (err) {
-    console.error("❌ Reset failed:", err);
-  } finally {
-    process.exit(0);
+    const r = await resetAdminPassword(db, newPassword, username ?? null);
+    console.log(`The password of "${r.username}" is reset. ${r.sessionsEnded} session(s) were signed out.`);
+    console.log("Sign in with it in the panel; you will be asked to choose a new password.");
+    return 0;
+  } catch (err: any) {
+    console.error(err instanceof ResetError ? `Nothing was changed: ${err.message}` : `Nothing was changed: ${err?.message ?? err}`);
+    return 1;
   }
 }
 
-resetAdmin();
+main().then(
+  async (code) => {
+    await queryClient.end({ timeout: 5 }).catch(() => {});
+    process.exit(code);
+  },
+  () => process.exit(1)
+);

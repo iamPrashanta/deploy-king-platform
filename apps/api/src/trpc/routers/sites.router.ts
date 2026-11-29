@@ -25,6 +25,7 @@ import {
   isValidRepoUrl,
   isValidVolume,
   normalizeDomain,
+  repoUrlProblem,
   siteDocRoot,
 } from "../../services/validation";
 
@@ -139,6 +140,9 @@ export const sitesRouter = router({
         if (!input.repoUrl || !isValidRepoUrl(input.repoUrl)) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Repository URL must be an https:// or ssh git URL" });
         }
+        // never the cloud metadata address; internal addresses only for admins (services/validation.ts)
+        const problem = await repoUrlProblem(input.repoUrl, { isAdmin: ctx.user!.role === "admin" });
+        if (problem) throw new TRPCError({ code: "BAD_REQUEST", message: problem });
         if (input.gitProviderId) await providerWithToken(ctx.user!, input.gitProviderId); // must be the caller's
       }
       if (input.source === "image" && (!input.image || !isValidImageRef(input.image.trim()))) {
