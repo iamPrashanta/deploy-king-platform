@@ -965,13 +965,15 @@ if [[ "$INSTALL_MODE" == "existing-panel" ]]; then
 fi
 echo -e "  ${BOLD}User name${NC}     : ${YELLOW}${ADMIN_USER}${NC}"
 if $ADMIN_WORKS; then
-  echo -e "  ${BOLD}Admin password${NC}: ${YELLOW}${ADMIN_PASS}${NC}  (checked: it signs in. You are asked to change it.)"
+  echo -e "  ${BOLD}Admin password${NC}: ${YELLOW}${ADMIN_PASS}${NC}  (checked: it signs in. You are asked to change it, or to choose \"Change later\".)"
+  echo -e "                  It stays in ${CYAN}$INSTALL_DIR/.env${NC} (INITIAL_ADMIN_PASSWORD) if you need it again: sudo grep INITIAL_ADMIN_PASSWORD $INSTALL_DIR/.env"
 elif $DRY_RUN; then
   echo -e "  ${BOLD}Admin password${NC}: shown here after a real run"
 else
   echo -e "  ${BOLD}Admin password${NC}: the one you chose at the first sign-in (this run did not change it)."
-  echo -e "                  Forgot it? ${CYAN}docker exec dbbkp-api tsx node_modules/@dbbkp/db/src/reset-admin.ts 'new-password'${NC}"
 fi
+echo -e "  ${BOLD}Lost the password?${NC} ${CYAN}docker exec dbbkp-api tsx node_modules/@dbbkp/db/src/reset-admin.ts 'new-password-12-or-more'${NC}"
+echo -e "                  (then sign in with it; you are asked to choose a new one)"
 echo -e "  ${BOLD}Install log${NC}   : ${LOG_FILE}"
 echo -e "  ${BOLD}State file${NC}    : ${STATE_FILE}"
 echo ""
