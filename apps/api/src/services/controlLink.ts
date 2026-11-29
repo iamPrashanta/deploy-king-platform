@@ -14,12 +14,12 @@ import { eq } from "drizzle-orm";
 export const CONTROL_LINK_KEY = "server_control";
 
 export type ControlLink =
-  | { state: "linked"; url: string; token: string; allowInsecure: boolean; linkedAt: string; linkedBy: string | null }
+  | { state: "linked"; url: string; token: string; allowInsecure: boolean; linkedAt: string; linkedBy: string | null; serverId?: string; email?: string }
   /** Unlinked in the panel: off, whatever the .env says. */
   | { state: "off"; unlinkedAt: string; unlinkedBy: string | null };
 
 type Stored =
-  | { state: "linked"; url: string; tokenEnc: unknown; allowInsecure: boolean; linkedAt: string; linkedBy: string | null }
+  | { state: "linked"; url: string; tokenEnc: unknown; allowInsecure: boolean; linkedAt: string; linkedBy: string | null; serverId?: string; email?: string }
   | { state: "off"; unlinkedAt: string; unlinkedBy: string | null };
 
 export interface ControlLinkStore {
@@ -34,12 +34,15 @@ const dbStore: ControlLinkStore = {
     if (!v || typeof v !== "object") return null;
     if (v.state === "off") return { state: "off", unlinkedAt: v.unlinkedAt, unlinkedBy: v.unlinkedBy ?? null };
     if (v.state === "linked" && typeof v.url === "string" && v.tokenEnc) {
-      return { state: "linked", url: v.url, token: decrypt(v.tokenEnc as any), allowInsecure: !!v.allowInsecure, linkedAt: v.linkedAt, linkedBy: v.linkedBy ?? null };
+      return { state: "linked", url: v.url, token: decrypt(v.tokenEnc as any), allowInsecure: !!v.allowInsecure, linkedAt: v.linkedAt, linkedBy: v.linkedBy ?? null, ...(v.serverId ? { serverId: v.serverId } : {}), ...(v.email ? { email: v.email } : {}) };
     }
     return null;
   },
   async save(link, userId) {
-    const value: Stored = link.state === "linked" ? { state: "linked", url: link.url, tokenEnc: encrypt(link.token), allowInsecure: link.allowInsecure, linkedAt: link.linkedAt, linkedBy: link.linkedBy } : link;
+    const value: Stored =
+      link.state === "linked"
+        ? { state: "linked", url: link.url, tokenEnc: encrypt(link.token), allowInsecure: link.allowInsecure, linkedAt: link.linkedAt, linkedBy: link.linkedBy, ...(link.serverId ? { serverId: link.serverId } : {}), ...(link.email ? { email: link.email } : {}) }
+        : link;
     await db
       .insert(platformSettings)
       .values({ key: CONTROL_LINK_KEY, value, updatedBy: userId, updatedAt: new Date() })

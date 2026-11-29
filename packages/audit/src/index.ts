@@ -45,6 +45,8 @@ export type AuditAction =
   | "api_token_revoke"
   | "capacity_override"
   | "capacity_settings"
+  | "control_linked"
+  | "control_unlinked"
   | "cleanup_run"
   | "cleanup_remove"
   | "cleanup_settings"

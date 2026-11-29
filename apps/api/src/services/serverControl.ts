@@ -68,7 +68,8 @@ export function controlConfig(env: NodeJS.ProcessEnv = process.env): ControlConf
   const url = (fromPanel ? fromPanel.url : env.CONTROL_SERVER_URL || "").trim().replace(/\/+$/, "");
   const token = (fromPanel ? fromPanel.token : env.CONTROL_TOKEN || "").trim();
   const allowInsecure = fromPanel ? fromPanel.allowInsecure : env.CONTROL_ALLOW_INSECURE === "true";
-  const device = (env.DK_SERVER_ID || "").trim();
+  // The installer makes DK_SERVER_ID; a server linked only in the panel keeps one in the link.
+  const device = (env.DK_SERVER_ID || fromPanel?.serverId || "").trim();
   if (!/^https?:\/\/[^\s/]+/.test(url)) return { error: "CONTROL_SERVER_URL is not set to an http(s) address" };
   // http:// sends this server's token (and the approvals) in clear text. Only for this machine, or by choice.
   if (insecureControlUrl(url) && !allowInsecure) {

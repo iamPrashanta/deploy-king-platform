@@ -47,8 +47,8 @@ async function main() {
   // Names say a lot: a mutation called delete or remove that is not `delete`, or one that is exempt, was decided by hand.
   const exempt = mutations.filter((m) => T.TRPC_MUTATIONS[m] === "exempt");
   pass(
-    exempt.every((m) => /^(auth|twoFactor)\./.test(m) || ["team.accept", "team.requestAccess", "git.inspect"].includes(m)),
-    "the only mutations without a ticket are sign-in, one's own 2-step sign-in, joining, and the project check",
+    exempt.every((m) => /^(auth|twoFactor)\./.test(m) || ["team.accept", "team.requestAccess", "git.inspect", "control.link", "control.trialStart", "control.trialVerify", "control.unlink"].includes(m)),
+    "the only mutations without a ticket are sign-in, one's own 2-step sign-in, joining, the project check, and the server's own link to the control server (admins only)",
     exempt.join(", ")
   );
   const deleteLike = mutations.filter((m) => /\.(delete|remove)/i.test(m) && actionOf(T.classify({ method: "POST", path: `/trpc/${m}` })) !== "delete");

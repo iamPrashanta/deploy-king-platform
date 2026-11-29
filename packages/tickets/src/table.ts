@@ -27,7 +27,9 @@ const del = (kind: string): Entry => ({ action: "delete", kind });
  *  - signing in, or asking for an account, by someone who has no session yet;
  *  - the signed-in person's own password and 2-step sign-in;
  *  - git.inspect, the project check: it reads a repository and changes nothing, and the MCP read
- *    tool check_repo runs the very same procedure.
+ *    tool check_repo runs the very same procedure;
+ *  - control.*: the server's own link to the control server (admins only, in the panel). It must work
+ *    while the control server refuses everything, or a revoked token could never be replaced.
  */
 const EXEMPT: Entry = "exempt";
 
@@ -200,6 +202,12 @@ export const TRPC_MUTATIONS: Readonly<Record<string, Entry>> = {
   "team.signOutEverywhere": change("sign-out-member"),
   "team.revokeMemberToken": change("revoke-member-token"),
   "team.remove": del("remove-member"),
+
+  // control: the link to a Deploy King control server (Settings → Control server; admins only)
+  "control.link": EXEMPT,
+  "control.trialStart": EXEMPT,
+  "control.trialVerify": EXEMPT,
+  "control.unlink": EXEMPT,
 
   // twoFactor: one's own 2-step sign-in
   "twoFactor.start": EXEMPT,
