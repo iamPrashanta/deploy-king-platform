@@ -274,6 +274,12 @@ async function executeRun(runId: string) {
 
   // The owner's role is read at run time: an admin's workflow keeps admin rights only while its owner is an admin.
   const isAdmin = await isAdminUser(a.userId);
+  // A suspended member's workflows do not run (their schedules and public URLs would otherwise keep going).
+  const [owner] = await db.select({ suspendedAt: users.suspendedAt }).from(users).where(eq(users.id, a.userId)).limit(1);
+  if (!owner || owner.suspendedAt) {
+    await db.update(automationRuns).set({ status: "failed", error: "The owner of this workflow is suspended or gone, so it does not run.", finishedAt: new Date() }).where(eq(automationRuns.id, runId));
+    return { status: "failed" };
+  }
 
   const started = new Date();
   const steps: Record<string, AutomationStep> = {};
