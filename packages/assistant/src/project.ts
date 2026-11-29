@@ -94,11 +94,14 @@ export function checkProject(filePath: string) {
           key: e.key,
           // Examples of secret variables are not passed on: a committed .env can hold real values.
           example: SECRET_NAME.test(e.key) || e.placeholder ? undefined : e.example || undefined,
-          needsValue: e.placeholder || !e.value,
+          // Only what the app cannot start without; empty example values are defaults.
+          needsValue: e.required || undefined,
           canGenerate: e.canGenerate || undefined,
           isAppUrl: e.appUrl || undefined,
         })),
       services: r.services,
+      versions: r.versions,
+      suggestions: r.suggestions.length ? r.suggestions : undefined,
       questions: r.questions.map((q) => ({ question: q.title, detail: q.detail, default: q.default, suggested: q.suggested, options: q.options?.map((o) => o.value) })),
       appFolders: folders.length ? folders : undefined,
       error: r.error ?? undefined,
