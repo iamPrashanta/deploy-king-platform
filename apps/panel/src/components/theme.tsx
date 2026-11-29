@@ -68,7 +68,7 @@ export function ThemeSwitch({ compact = false }: { compact?: boolean }) {
   return (
     <div className="seg" role="radiogroup" aria-label="Theme">
       {items.map((i) => (
-        <button key={i.v} role="radio" aria-checked={choice === i.v} className={choice === i.v ? "on" : ""} onClick={() => setChoice(i.v)} title={i.v === "system" ? "Follow the device setting" : undefined}>
+        <button key={i.v} type="button" role="radio" aria-checked={choice === i.v} aria-label={compact ? i.label : undefined} className={choice === i.v ? "on" : ""} onClick={() => setChoice(i.v)} title={i.v === "system" ? "Follow the device setting" : undefined}>
           {i.icon}
           {!compact && i.label}
         </button>
