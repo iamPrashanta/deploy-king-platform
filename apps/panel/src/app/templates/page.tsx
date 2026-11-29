@@ -43,24 +43,49 @@ export default function TemplatesPage() {
     setName(n);
     const url = appUrl(`${n}.${baseDomain}`, info.data);
     const vars = [...t.env, ...(info.data && !info.data.tls ? t.noTlsEnv ?? [] : [])];
-    setEnv(vars.map((v) => ({ key: v.key, value: v.secret ? generateSecret("hex") : v.appUrl ? url : v.value ?? "", hint: v.label, generator: v.secret ? "hex" : undefined })));
+    setEnv(
+      vars.map((v) => ({
+        key: v.key,
+        value: v.secret ? (v.secretPrefix ?? "") + generateSecret("hex") : v.appUrl ? url : v.appHost ? `${n}.${baseDomain}` : v.value ?? "",
+        hint: v.label,
+        generator: v.secret && !v.secretPrefix ? "hex" : undefined,
+        ...(v.buildTime ? { buildTime: true } : {}),
+      }))
+    );
     setOpen(t);
   };
 
   const deploy = () => {
     if (!open) return;
+    const vars = env.filter((e) => e.key && e.value !== "");
     create.mutate(
-      {
-        domain,
-        runtime: "image",
-        source: "image",
-        image: open.image,
-        port: open.port,
-        volumes: open.volumes,
-        memoryLimit: open.memoryMb,
-        allowOverCapacity: fit.allowOverCapacity,
-        env: env.filter((e) => e.key && e.value !== "").map((e) => ({ key: e.key, value: e.value })),
-      } as any,
+      (open.repo
+        ? {
+            // Framework starters go through the normal Git flow: the project check and the planner decide the build.
+            domain,
+            runtime: open.repo.buildAs ?? "auto",
+            source: "git",
+            repoUrl: open.repo.url,
+            branch: open.repo.branch,
+            rootDirectory: open.repo.rootDirectory,
+            port: open.port,
+            volumes: open.volumes,
+            memoryLimit: open.memoryMb,
+            autoDeploy: false,
+            allowOverCapacity: fit.allowOverCapacity,
+            env: vars.map((e) => ({ key: e.key, value: e.value, buildTime: !!e.buildTime })),
+          }
+        : {
+            domain,
+            runtime: "image",
+            source: "image",
+            image: open.image,
+            port: open.port,
+            volumes: open.volumes,
+            memoryLimit: open.memoryMb,
+            allowOverCapacity: fit.allowOverCapacity,
+            env: vars.map((e) => ({ key: e.key, value: e.value })),
+          }) as any,
       {
         onSuccess: (site: any) => {
           toast.success(`${open.name} is deploying`);
@@ -95,7 +120,7 @@ export default function TemplatesPage() {
             </div>
             <div className="muted small" style={{ flex: 1 }}>{t.description}</div>
             <div className="row faint tiny" style={{ gap: 12 }}>
-              <span className="mono ellipsis" style={{ maxWidth: 200 }}>{t.image}</span>
+              <span className="mono ellipsis" style={{ maxWidth: 200 }}>{t.image ?? t.repo?.url.replace("https://github.com/", "")}</span>
               {t.volumes.length > 0 && <span className="row" style={{ gap: 4 }}><HardDrive size={11} /> keeps data</span>}
             </div>
           </button>
@@ -122,6 +147,7 @@ export default function TemplatesPage() {
         {open && (
           <div className="stack" style={{ gap: 16 }}>
             <FitNotice state={fit} showFits={false} />
+            {open.repo && <div className="faint small">Deploys the public starter repository. To change the code, fork it and deploy your fork from New app.</div>}
             <div>
               <label className="label">Name</label>
               <div className="input-group">
@@ -131,8 +157,12 @@ export default function TemplatesPage() {
               {taken && <div className="hint bad-text">Another app already uses this address.</div>}
             </div>
             <dl className="kv">
-              <dt>Image</dt><dd className="mono small">{open.image}</dd>
-              <dt>Port</dt><dd>{open.port}</dd>
+              {open.repo ? (
+                <><dt>Repository</dt><dd className="mono small">{open.repo.url.replace("https://github.com/", "")} @ {open.repo.branch}{open.repo.rootDirectory ? ` / ${open.repo.rootDirectory}` : ""}</dd></>
+              ) : (
+                <><dt>Image</dt><dd className="mono small">{open.image}</dd></>
+              )}
+              <dt>Port</dt><dd>{open.port ?? "Found by the project check"}</dd>
               <dt>Memory</dt><dd>{open.memoryMb ? `${open.memoryMb >= 1024 ? `${open.memoryMb / 1024} GB` : `${open.memoryMb} MB`}` : "512 MB"} <span className="faint small">· change later in the app's settings</span></dd>
               <dt>Volumes</dt>
               <dd>{open.volumes.length ? open.volumes.map((v) => <div key={v.name} className="mono small">{v.name} → {v.mountPath}</div>) : <span className="faint">None, nothing is stored</span>}</dd>

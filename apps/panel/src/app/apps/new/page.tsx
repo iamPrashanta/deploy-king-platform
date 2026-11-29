@@ -235,7 +235,7 @@ export default function NewAppPage() {
             ))}
             <Link href="/templates" className="option">
               <span className="oi"><LayoutTemplate size={17} /></span>
-              <span><span className="strong">Template</span><br /><span className="muted small">n8n, Uptime Kuma, Gitea…</span></span>
+              <span><span className="strong">Template</span><br /><span className="muted small">Laravel, Next.js, n8n…</span></span>
             </Link>
           </div>
 

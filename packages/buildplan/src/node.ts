@@ -281,7 +281,8 @@ export function planNode(dir: string, site: SiteBuildSettings, notes: string[], 
     `FROM ${image}${standalone ? " AS build" : ""}`,
     ...pm.setup,
     "WORKDIR /app",
-    `RUN chown ${user}:${user} /app`,
+    // /data: a folder the app may write to, for a volume added later (a new volume takes this folder's owner).
+    `RUN mkdir -p /data && chown ${user}:${user} /app /data`,
     `USER ${user}`,
     `COPY --chown=${user}:${user} ${pm.manifests.join(" ")} ./`,
     // devDependencies are needed to build, so NODE_ENV=production is only set afterwards

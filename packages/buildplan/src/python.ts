@@ -165,7 +165,7 @@ export function planPython(dir: string, site: SiteBuildSettings, notes: string[]
     ...install.steps,
     ...extra,
     ...(site.buildCommand ? [`RUN ${sh(site.buildCommand)}`] : []),
-    `RUN rm -rf ${GENERATED_DIR} ${GENERATED_DOCKERFILE} && useradd --create-home --uid 10001 app && chown -R app:app /app`,
+    `RUN rm -rf ${GENERATED_DIR} ${GENERATED_DOCKERFILE} && useradd --create-home --uid 10001 app && mkdir -p /data && chown -R app:app /app /data`,
     "USER app",
     `ENV PORT=${port}`,
     `EXPOSE ${port}`,

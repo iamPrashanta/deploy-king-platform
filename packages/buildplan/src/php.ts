@@ -203,6 +203,7 @@ const APACHE_PROXY_CONF = `# Written by Deploy King.
 SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
 RemoteIPHeader X-Forwarded-For
 RemoteIPInternalProxy 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+ServerName localhost
 ServerTokens Prod
 ServerSignature Off
 `;
