@@ -48,7 +48,7 @@ export function CommandPalette({ open, onClose, onGo }: { open: boolean; onClose
   };
   return (
     <div className="dialog-scrim" style={{ alignItems: "start", paddingTop: "12vh" }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" style={{ maxWidth: 560 }}>
+      <div className="dialog" style={{ maxWidth: 560 }} role="dialog" aria-modal="true" aria-label="Search apps and pages">
         <div className="row" style={{ padding: "4px 14px", borderBottom: "1px solid var(--border)" }}>
           <Search size={16} className="faint" />
           <input
@@ -56,6 +56,7 @@ export function CommandPalette({ open, onClose, onGo }: { open: boolean; onClose
             className="input"
             style={{ border: 0, boxShadow: "none", background: "transparent", height: 46 }}
             placeholder="Jump to an app or page…"
+            aria-label="Jump to an app or page"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {

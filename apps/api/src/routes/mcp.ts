@@ -7,12 +7,14 @@ import fs from "fs-extra";
 import { db, mcpCalls, sites } from "@dbbkp/db";
 import { eq, lt } from "drizzle-orm";
 import { appRouter } from "../trpc";
+import { clientAddress } from "../services/clientAddress";
 import { scopeAllows, verifyApiToken, type TokenAuth } from "../services/apiTokens";
 import { TOOLS, TOOL_BY_NAME, ToolError, appUrl, type Tool } from "../mcp/tools";
 import { BASE_DOMAIN } from "../config";
 import { enqueueDeploy } from "../services/deploy";
 import { siteDocRoot } from "../services/validation";
 import { extractProjectZip, UnsafeArchiveError } from "../services/zipsite";
+import { ticketFileCheck } from "../services/tickets";
 import { ArgError, checkArgs } from "../mcp/schema";
 
 /**
@@ -49,7 +51,7 @@ setInterval(() => {
 }, 6 * 3600_000).unref();
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-const clientIp = (req: Request) => String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket.remoteAddress || null;
+const clientIp = (req: Request) => clientAddress(req);
 
 /** DNS-rebinding guard from the MCP spec: browsers send Origin, and only this host (or allowed ones) may call. */
 function originOk(req: Request) {
@@ -209,7 +211,8 @@ async function tokenFor(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
-router.post("/upload", tokenFor, zipUpload.single("project"), async (req: Request, res: Response) => {
+// ticketFileCheck: on a desktop machine that requires tickets, the ZIP must be the one the ticket names.
+router.post("/upload", tokenFor, zipUpload.single("project"), ticketFileCheck, async (req: Request, res: Response) => {
   const auth: TokenAuth = (req as any).tokenAuth;
   const file = (req as any).file as { path: string; size: number } | undefined;
   const ip = clientIp(req);

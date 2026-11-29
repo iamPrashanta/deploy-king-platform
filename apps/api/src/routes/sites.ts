@@ -6,12 +6,14 @@ import crypto from "node:crypto";
 import os from "os";
 import { db, sites } from "@dbbkp/db";
 import { desc, eq } from "drizzle-orm";
+import { BUILD_TYPES } from "@dbbkp/buildplan";
 import { enqueueDeploy } from "../services/deploy";
 import { DEFAULT_APP_MEMORY_MB, capacity, evaluateFit } from "../services/capacity";
 import { visibleSites } from "../services/team";
 import { hasPermission, PERMISSIONS } from "../utils/rbac";
 import { isValidDomain, normalizeDomain, siteDocRoot } from "../services/validation";
 import { extractProjectZip, UnsafeArchiveError } from "../services/zipsite";
+import { ticketFileCheck } from "../services/tickets";
 import type { AuthedUser } from "../middleware/requireAuth";
 
 const router = express.Router();
@@ -20,11 +22,12 @@ const upload = multer({
   limits: { fileSize: 500 * 1024 * 1024, files: 1 },
 });
 
-const RUNTIMES = new Set(["auto", "static", "node", "python", "php", "go", "docker"]);
+const RUNTIMES = new Set(BUILD_TYPES.map((b) => b.value));
 
 // ─── POST /api/sites/upload ──────────────────────────────────────────────────
 // ZIP deployments. This router is mounted behind requireAuth.
-router.post("/upload", upload.single("project"), async (req: any, res) => {
+// ticketFileCheck: on a desktop machine that requires tickets, the ZIP must be the one the ticket names.
+router.post("/upload", upload.single("project"), ticketFileCheck, async (req: any, res) => {
   const user: AuthedUser = req.user;
   const file = req.file;
 
@@ -68,6 +71,7 @@ router.post("/upload", upload.single("project"), async (req: any, res) => {
         type,
         docRoot: sitePath,
         port: null,
+        phpVersion: "auto",
         source: "zip",
         status: "provisioning",
       })

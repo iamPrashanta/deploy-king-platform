@@ -38,3 +38,4 @@ export * from "./schema";
 
 // Start-up steps: migrations and the first admin (the API runs them before it listens).
 export { runMigrations, ensureFirstAdmin } from "./migrate";
+export { resetAdminPassword, ResetError, RESET_MIN_LENGTH } from "./resetAdmin";

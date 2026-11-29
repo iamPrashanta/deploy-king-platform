@@ -6,6 +6,7 @@ import morgan from "morgan";
 import getPort from "get-port";
 import { INTERNAL_SECRET, safeEqual } from "./config";
 import { requireAuth, requireAdmin } from "./middleware/requireAuth";
+import { corsOptions, safeErrorHandler, securityHeaders } from "./services/httpSecurity";
 
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { appRouter } from "./trpc";
@@ -23,6 +24,7 @@ import hooksRouter from "./routes/hooks";
 import mcpRouter from "./routes/mcp";
 import { llmsTxt } from "./routes/llms";
 import { mountDesktop } from "./routes/desktop"; // desktop agent: Deploy King Desktop key (DESKTOP_MODE only)
+import { mountTickets } from "./services/tickets"; // tickets agent: one-time approvals from the control server (desktop mode only)
 import { syncAllSchedules } from "./services/automations";
 import securityRouter from "./routes/security";
 import nodesRouter, { sweepOfflineNodes, pruneOldMetrics } from "./routes/nodes";
@@ -39,7 +41,9 @@ import { sql } from "drizzle-orm";
 const app = express();
 
 // ─── Middleware ─────────────────────────────────────────────
-app.use(cors({ origin: true, credentials: true }));
+app.disable("x-powered-by");
+app.use(securityHeaders);
+app.use(cors(corsOptions()));
 // Keep the raw bytes: webhook signatures are computed over the exact payload GitHub sent,
 // and re-serialising the parsed JSON never reproduces it.
 app.use(express.json({
@@ -51,6 +55,12 @@ app.use(express.json({
 app.use(morgan("dev", {
   skip: (req) => req.url === "/internal/log"
 }));
+
+// ─── Tickets (desktop mode with an account) ─────────────────
+// Before every route below, after the JSON body is parsed: with DESKTOP_MODE=true and
+// DESKTOP_REQUIRE_TICKETS=true a request that deploys or changes something is refused unless it
+// carries a valid ticket. Mounts nothing otherwise.
+mountTickets(app);
 
 // ─── REST Auth (legacy support) ─────────────────────────────
 mountDesktop(app); // before /api/auth: closes register on desktop machines
@@ -110,13 +120,7 @@ app.post("/internal/log", (req, res) => {
 });
 
 // ─── Error Handling ────────────────────────────────────────
-app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
-  console.error("[Express Error]:", err);
-  res.status(500).json({ 
-    error: "Internal Server Error", 
-    message: err.message || "An unexpected error occurred" 
-  });
-});
+app.use(safeErrorHandler);
 
 // ─── HTTP + WS Server ──────────────────────────────────────
 async function startServer() {

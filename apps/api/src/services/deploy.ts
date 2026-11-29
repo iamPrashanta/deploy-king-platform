@@ -1,6 +1,7 @@
 import { db, deployments, sites } from "@dbbkp/db";
 import { eq } from "drizzle-orm";
 import { hostingQueue } from "../queues";
+import { noteDeployment } from "./controlResults";
 
 export type DeployTrigger = "manual" | "webhook" | "rollback" | "reconcile" | "preview";
 
@@ -34,6 +35,8 @@ export async function enqueueDeploy(siteId: string, opts: DeployOptions) {
     .returning();
 
   await db.update(sites).set({ status: "provisioning", updatedAt: new Date() }).where(eq(sites.id, siteId));
+  // Server control: the approval's nonce travels with the job, and the deployment's end is reported.
+  const controlNonce = noteDeployment(deployment.id);
 
   await hostingQueue.add(
     "deploy-site",
@@ -43,6 +46,7 @@ export async function enqueueDeploy(siteId: string, opts: DeployOptions) {
       trigger: opts.trigger,
       rollbackToDeploymentId: opts.rollbackToDeploymentId ?? null,
       reuseImage: !!opts.reuseImage,
+      ...(controlNonce ? { controlNonce } : {}),
     },
     { removeOnComplete: 200, removeOnFail: 500 }
   );

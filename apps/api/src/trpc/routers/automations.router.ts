@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { router, protectedProcedure, type Context } from "../trpc";
+import { router, protectedProcedure, permissionProcedure, type Context } from "../trpc";
+import { PERMISSIONS } from "../../utils/rbac";
+
+// A workflow makes this server send requests and start deploys on a schedule or a public URL, so making,
+// changing and running one needs the right to deploy. Viewers "change nothing" and can only look.
+const workflowChange = () => permissionProcedure(PERMISSIONS.SITE_DEPLOY);
 import { db, automations, automationRuns, type AutomationGraph } from "@dbbkp/db";
 import { desc, eq } from "drizzle-orm";
 import { analyseGraph, emptyGraph, enqueueRun, newWebhookToken, syncSchedule } from "../../services/automations";
@@ -55,7 +60,7 @@ export const automationsRouter = router({
     return { ...a, webhookUrl: hookUrl(webhookToken) };
   }),
 
-  create: protectedProcedure
+  create: workflowChange()
     .input(z.object({ name: z.string().min(1).max(120), description: z.string().max(500).optional(), graph: graphInput.optional() }))
     .mutation(async ({ ctx, input }) => {
       const graph = (input.graph as AutomationGraph | undefined) ?? emptyGraph();
@@ -68,7 +73,7 @@ export const automationsRouter = router({
       return { id: a.id };
     }),
 
-  update: protectedProcedure
+  update: workflowChange()
     .input(z.object({ id: z.string().uuid(), name: z.string().min(1).max(120).optional(), description: z.string().max(500).nullish(), graph: graphInput.optional() }))
     .mutation(async ({ ctx, input }) => {
       const a = await owned(ctx, input.id);
@@ -88,14 +93,14 @@ export const automationsRouter = router({
       return { id: u.id, updatedAt: u.updatedAt, triggerType: u.triggerType, webhookUrl: hookUrl(u.webhookToken) };
     }),
 
-  setEnabled: protectedProcedure.input(z.object({ id: z.string().uuid(), enabled: z.boolean() })).mutation(async ({ ctx, input }) => {
+  setEnabled: workflowChange().input(z.object({ id: z.string().uuid(), enabled: z.boolean() })).mutation(async ({ ctx, input }) => {
     const a = await owned(ctx, input.id);
     const [u] = await db.update(automations).set({ enabled: input.enabled, updatedAt: new Date() }).where(eq(automations.id, a.id)).returning();
     await syncSchedule(u);
     return { enabled: u.enabled };
   }),
 
-  duplicate: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(async ({ ctx, input }) => {
+  duplicate: workflowChange().input(z.object({ id: z.string().uuid() })).mutation(async ({ ctx, input }) => {
     const a = await owned(ctx, input.id);
     const [c] = await db
       .insert(automations)
@@ -121,7 +126,7 @@ export const automationsRouter = router({
     return { success: true };
   }),
 
-  rotateWebhook: protectedProcedure.input(z.object({ id: z.string().uuid() })).mutation(async ({ ctx, input }) => {
+  rotateWebhook: workflowChange().input(z.object({ id: z.string().uuid() })).mutation(async ({ ctx, input }) => {
     const a = await owned(ctx, input.id);
     const token = newWebhookToken();
     await db.update(automations).set({ webhookToken: token, updatedAt: new Date() }).where(eq(automations.id, a.id));
@@ -129,7 +134,7 @@ export const automationsRouter = router({
   }),
 
   /** Runs the saved version now, whatever its trigger and whether or not it is active. */
-  execute: protectedProcedure.input(z.object({ id: z.string().uuid(), input: z.record(z.any()).optional() })).mutation(async ({ ctx, input }) => {
+  execute: workflowChange().input(z.object({ id: z.string().uuid(), input: z.record(z.any()).optional() })).mutation(async ({ ctx, input }) => {
     const a = await owned(ctx, input.id);
     const run = await enqueueRun(a.id, "manual", input.input ?? {});
     return { runId: run.id };

@@ -2,7 +2,8 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure, permissionProcedure, type Context } from "../trpc";
 import { providerWithToken } from "../../services/github";
-import { db, sites, deployments, siteEnvVars } from "@dbbkp/db";
+import { db, sites, deployments, siteEnvVars, siteDomains } from "@dbbkp/db";
+import { domainsOf, removeCloudflareRecord } from "@dbbkp/domains";
 import { and, desc, eq } from "drizzle-orm";
 import { hostingQueue } from "../../queues";
 import crypto from "node:crypto";
@@ -14,7 +15,7 @@ import { PERMISSIONS } from "../../utils/rbac";
 import { enqueueDeploy } from "../../services/deploy";
 import { DEFAULT_APP_MEMORY_MB, assertFits } from "../../services/capacity";
 import { visibleSite, visibleSites } from "../../services/team";
-import { normalizeRootDirectory } from "@dbbkp/buildplan";
+import { normalizeRootDirectory, PHP_VERSIONS, SITE_TYPES } from "@dbbkp/buildplan";
 import {
   demuxLogs,
   isValidBranch,
@@ -24,12 +25,16 @@ import {
   isValidRepoUrl,
   isValidVolume,
   normalizeDomain,
+  repoUrlProblem,
   siteDocRoot,
 } from "../../services/validation";
 
 const docker = new Docker();
 
-export const RUNTIMES = ["auto", "static", "node", "python", "php", "go", "docker", "image"] as const;
+// Build types come from the planner (BUILD_TYPES), so a new runtime is accepted everywhere at once.
+export const RUNTIMES = SITE_TYPES;
+// "auto" = the lowest PHP version the project's composer.json accepts.
+const phpVersionInput = z.enum(["auto", ...PHP_VERSIONS] as [string, ...string[]]);
 
 const volumeInput = z.object({ name: z.string(), mountPath: z.string() });
 // buildTime: also give the variable to the image build (NEXT_PUBLIC_*, VITE_* ...). Left out = keep what it was.
@@ -121,6 +126,11 @@ export const sitesRouter = router({
         cpuLimit: z.number().int().min(1).max(64).optional(),
         // Build from a folder inside the repository (monorepos), e.g. "apps/web".
         rootDirectory: z.string().max(255).optional(),
+        phpVersion: phpVersionInput.optional(),
+        // Templates that make a database first: create the app, wire its variables, then redeploy.
+        deferDeploy: z.boolean().optional(),
+        // Apps with many processes (GitLab) need more than the default 256.
+        pidsLimit: z.number().int().min(64).max(4096).optional(),
         // "Deploy anyway" when the app does not fit. Honoured for the server owner in the panel only.
         allowOverCapacity: z.boolean().optional(),
       })
@@ -138,6 +148,9 @@ export const sitesRouter = router({
         if (!input.repoUrl || !isValidRepoUrl(input.repoUrl)) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Repository URL must be an https:// or ssh git URL" });
         }
+        // never the cloud metadata address; internal addresses only for admins (services/validation.ts)
+        const problem = await repoUrlProblem(input.repoUrl, { isAdmin: ctx.user!.role === "admin" });
+        if (problem) throw new TRPCError({ code: "BAD_REQUEST", message: problem });
         if (input.gitProviderId) await providerWithToken(ctx.user!, input.gitProviderId); // must be the caller's
       }
       if (input.source === "image" && (!input.image || !isValidImageRef(input.image.trim()))) {
@@ -147,6 +160,8 @@ export const sitesRouter = router({
 
       const [taken] = await db.select({ id: sites.id }).from(sites).where(eq(sites.domain, domain)).limit(1);
       if (taken) throw new TRPCError({ code: "CONFLICT", message: `Domain ${domain} is already in use` });
+      const [customTaken] = await db.select({ id: siteDomains.id }).from(siteDomains).where(eq(siteDomains.hostname, domain)).limit(1);
+      if (customTaken) throw new TRPCError({ code: "CONFLICT", message: `Domain ${domain} is already in use` });
 
       // Will it fit? Checked before anything is created, so a refused app leaves nothing behind.
       const fit = await assertFits(
@@ -175,27 +190,29 @@ export const sitesRouter = router({
           autoDeploy: input.autoDeploy,
           ...(input.memoryLimit ? { memoryLimit: input.memoryLimit } : {}),
           ...(input.cpuLimit ? { cpuLimit: input.cpuLimit } : {}),
+          ...(input.pidsLimit ? { pidsLimit: input.pidsLimit } : {}),
           branch: input.branch,
           rootDirectory,
+          phpVersion: input.phpVersion ?? "auto",
           buildCommand: input.buildCommand?.trim() || null,
           startCommand: input.startCommand?.trim() || null,
           // ZIP sites wait for their upload; git sites start deploying straight away.
-          status: input.source === "zip" ? "pending" : "provisioning",
+          status: input.source === "zip" || input.deferDeploy ? "pending" : "provisioning",
         })
         .returning();
 
       if (input.env.length) await upsertEnv(newSite.id, input.env);
 
-      if (input.source !== "zip") {
+      if (input.source !== "zip" && !input.deferDeploy) {
         await enqueueDeploy(newSite.id, { trigger: "manual", createdBy: ctx.user!.sub });
       }
 
       // Auto-provision DNS if Cloudflare is enabled
       if (cloudflare.isEnabled()) {
         try {
-          const serverIp = process.env.SERVER_IP || "127.0.0.1";
-          const records = await cloudflare.listRecords();
-          if (!records.find((r) => r.name === domain)) {
+          const serverIp = process.env.DBBKP_PUBLIC_IP || process.env.SERVER_IP || "127.0.0.1";
+          const records = await cloudflare.listRecords(domain);
+          if (!records.length) {
             await cloudflare.createRecord("A", domain, serverIp, true);
             console.log(`[Sites:Create] DNS record created for ${domain}`);
           }
@@ -247,6 +264,7 @@ export const sitesRouter = router({
         cpuLimit: z.number().int().min(1).max(64).optional(),
         memoryLimit: z.number().int().min(64).max(65536).optional(),
         rootDirectory: z.string().max(255).nullable().optional(),
+        phpVersion: phpVersionInput.optional(),
         allowOverCapacity: z.boolean().optional(),
       })
     )
@@ -280,6 +298,8 @@ export const sitesRouter = router({
         if (!isValidDomain(domain)) throw new TRPCError({ code: "BAD_REQUEST", message: "Domain must be a valid hostname" });
         const [taken] = await db.select({ id: sites.id }).from(sites).where(eq(sites.domain, domain)).limit(1);
         if (taken && taken.id !== site.id) throw new TRPCError({ code: "CONFLICT", message: `Domain ${domain} is already in use` });
+        const [customTaken] = await db.select({ id: siteDomains.id }).from(siteDomains).where(eq(siteDomains.hostname, domain)).limit(1);
+        if (customTaken) throw new TRPCError({ code: "CONFLICT", message: `Domain ${domain} is already in use` });
       }
       if (input.image !== undefined && !isValidImageRef(input.image.trim())) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Image must look like name:tag" });
@@ -300,6 +320,7 @@ export const sitesRouter = router({
           ...(input.cpuLimit !== undefined ? { cpuLimit: input.cpuLimit } : {}),
           ...(input.memoryLimit !== undefined ? { memoryLimit: input.memoryLimit } : {}),
           ...(rootDirectory !== undefined ? { rootDirectory } : {}),
+          ...(input.phpVersion !== undefined ? { phpVersion: input.phpVersion } : {}),
           updatedAt: new Date(),
         })
         .where(eq(sites.id, site.id))
@@ -320,6 +341,11 @@ export const sitesRouter = router({
         .set({ status: "deleting", desiredStatus: "deleted", active: false, updatedAt: new Date() })
         .where(eq(sites.id, site.id));
       await hostingQueue.add("delete-site", { siteId: site.id });
+      // Custom domains go with the app; DNS records Deploy King made for them in Cloudflare go too.
+      for (const d of await domainsOf([site.id])) {
+        const problem = await removeCloudflareRecord(d);
+        if (problem) console.error(`[Sites:Delete] ${problem}`);
+      }
 
       if (cloudflare.isEnabled()) {
         try {

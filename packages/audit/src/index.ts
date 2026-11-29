@@ -18,11 +18,20 @@ export type AuditAction =
   | "db_create"
   | "db_delete"
   | "secret_set"
+  | "password_changed"
+  | "first_password_kept"
+  | "admin_password_reset"
   | "secret_read"
   | "ssl_issued"
   | "ssl_renewed"
   | "dns_create"
   | "dns_delete"
+  // domains agent: custom domains of apps, Cloudflare in Settings › Domains
+  | "domain_add"
+  | "domain_remove"
+  | "domain_change"
+  | "cloudflare_connect"
+  | "cloudflare_disconnect"
   | "pipeline_run"
   | "pipeline_create"
   | "pipeline_delete"
@@ -36,6 +45,8 @@ export type AuditAction =
   | "api_token_revoke"
   | "capacity_override"
   | "capacity_settings"
+  | "control_linked"
+  | "control_unlinked"
   | "cleanup_run"
   | "cleanup_remove"
   | "cleanup_settings"
@@ -90,7 +101,11 @@ export type AuditAction =
   | "backup_destination"
   | "file_upload"
   | "file_delete"
-  | "folder_create";
+  | "folder_create"
+  // tickets agent: Deploy King Desktop (the local admin, tickets: apps/api/src/services/tickets.ts)
+  | "user_update"
+  | "ticket_refused"
+  | "ticket_wrong_file";
 
 export interface AuditContext {
   /** UUID of the user performing the action */

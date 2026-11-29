@@ -275,7 +275,10 @@ async function main() {
   for (let i = 0; i < 21; i++) badTries.push(await code(from("203.0.113.7").auth.login({ username: i % 2 ? "owner" : "nobody", password: "wrong-" + i })));
   pass(badTries.slice(0, 20).every((c) => c === "UNAUTHORIZED") && badTries[20] === "TOO_MANY_REQUESTS", "after 20 wrong passwords from one address, it must wait", badTries[20]);
   pass((await code(from("203.0.113.7").auth.login({ username: "owner", password: PW }))) === "TOO_MANY_REQUESTS", "even the right password waits");
-  pass((await code(from("198.51.100.4").auth.login({ username: "owner", password: PW }))) === "OK", "another address is not affected");
+  // owner also took 10 wrong passwords, so the account is limited too; a browser that signed in before is not
+  const known = (await import(root + "/src/services/signin")).newDeviceToken((await db.select().from(users).where(eq(users.username, "owner")))[0].id);
+  pass((await code(from("198.51.100.4").auth.login({ username: "owner", password: PW }))) === "TOO_MANY_REQUESTS", "10 wrong passwords for one account limit that account from any address");
+  pass((await code(from("198.51.100.4").auth.login({ username: "owner", password: PW, device: known }))) === "OK", "but a browser that signed in to it before still gets in");
   rl.resetLimitsForTests();
   const t1 = Date.now();
   for (let i = 0; i < 25; i++) rl.noteFailure("code", "203.0.113.8", t1);

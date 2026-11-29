@@ -4,16 +4,18 @@ import os from "node:os";
 import path from "node:path";
 import execa from "execa";
 import { TRPCError } from "@trpc/server";
-import { router, protectedProcedure, adminProcedure, type Context } from "../trpc";
+import { router, protectedProcedure, adminProcedure, permissionProcedure, type Context } from "../trpc";
 import { db, gitProviders, githubAppInstallations } from "@dbbkp/db";
 import { logAudit } from "@dbbkp/audit";
 import * as ghApp from "@dbbkp/github";
 import { JWT_SECRET, PUBLIC_API_URL } from "../../config";
 import { desc, eq } from "drizzle-orm";
 import { encrypt } from "@dbbkp/security";
-import { analyzeProject, appFolders, gitAuthArgs, normalizeRootDirectory, redactToken, resolveBuildRoot, slugify } from "@dbbkp/buildplan";
+import { analyzeProject, appFolders, BUILD_TYPES, PHP_VERSIONS, gitAuthArgs, normalizeRootDirectory, redactToken, resolveBuildRoot, slugify } from "@dbbkp/buildplan";
 import { githubUser, providerRepos, providerWithToken } from "../../services/github";
-import { isValidBranch, isValidRepoUrl } from "../../services/validation";
+import { GIT_SAFE_ARGS, GIT_SAFE_ENV, isValidBranch, isValidRepoUrl, repoUrlProblem } from "../../services/validation";
+import { PERMISSIONS } from "../../utils/rbac";
+import { dropEscapingLinks } from "@dbbkp/backup";
 
 async function tokenFor(ctx: any, providerId?: string | null) {
   if (!providerId) return null;
@@ -157,16 +159,19 @@ export const gitRouter = router({
   }),
 
   /** Branches of any git URL (works for public repos without a provider). */
-  branches: protectedProcedure
+  // Both reach out to a URL a user typed, so they need the right to deploy (not viewers) and a host that is allowed.
+  branches: permissionProcedure(PERMISSIONS.SITE_DEPLOY)
     .input(z.object({ repoUrl: z.string().max(2000), providerId: z.string().uuid().nullish() }))
     .query(async ({ ctx, input }) => {
       if (!isValidRepoUrl(input.repoUrl)) throw new TRPCError({ code: "BAD_REQUEST", message: "Not a valid git URL" });
+      const problem = await repoUrlProblem(input.repoUrl, { isAdmin: ctx.user!.role === "admin" });
+      if (problem) throw new TRPCError({ code: "BAD_REQUEST", message: problem });
       const token = await tokenFor(ctx, input.providerId);
       try {
         const { stdout } = await execa(
           "git",
-          [...gitAuthArgs(input.repoUrl, token), "ls-remote", "--symref", "--", input.repoUrl, "HEAD", "refs/heads/*"],
-          { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 20_000 }
+          [...GIT_SAFE_ARGS, ...gitAuthArgs(input.repoUrl, token), "ls-remote", "--symref", "--", input.repoUrl, "HEAD", "refs/heads/*"],
+          { env: { ...process.env, ...GIT_SAFE_ENV }, timeout: 20_000 }
         );
         let defaultBranch: string | null = null;
         const branches: string[] = [];
@@ -193,13 +198,15 @@ export const gitRouter = router({
    * with the same planner the worker uses, so the user sees what was found,
    * whether it can run, and what is still needed before anything is built.
    */
-  inspect: protectedProcedure
+  inspect: permissionProcedure(PERMISSIONS.SITE_DEPLOY)
     .input(
       z.object({
         repoUrl: z.string().max(2000),
         branch: z.string().max(100),
         providerId: z.string().uuid().nullish(),
-        type: z.enum(["auto", "static", "node", "python", "php", "go", "docker"]).optional(),
+        type: z.enum(BUILD_TYPES.map((b) => b.value) as [string, ...string[]]).optional(),
+        // The PHP version the app will be set to; "auto" (or left out) = what composer.json accepts.
+        phpVersion: z.enum(["auto", ...PHP_VERSIONS] as [string, ...string[]]).nullish(),
         port: z.number().int().min(1).max(65535).nullish(),
         rootDirectory: z.string().max(255).nullish(),
       })
@@ -207,20 +214,24 @@ export const gitRouter = router({
     .mutation(async ({ ctx, input }) => {
       if (!isValidRepoUrl(input.repoUrl)) throw new TRPCError({ code: "BAD_REQUEST", message: "Not a valid git URL" });
       if (!isValidBranch(input.branch)) throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid branch" });
+      const problem = await repoUrlProblem(input.repoUrl, { isAdmin: ctx.user!.role === "admin" });
+      if (problem) throw new TRPCError({ code: "BAD_REQUEST", message: problem });
       const token = await tokenFor(ctx, input.providerId);
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), "dbbkp-inspect-"));
       try {
         try {
           await execa(
             "git",
-            [...gitAuthArgs(input.repoUrl, token), "clone", "--depth=1", "--single-branch", "--branch", input.branch, "--", input.repoUrl, dir],
-            { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 120_000 }
+            [...GIT_SAFE_ARGS, ...gitAuthArgs(input.repoUrl, token), "clone", "--depth=1", "--single-branch", "--branch", input.branch, "--", input.repoUrl, dir],
+            { env: { ...process.env, ...GIT_SAFE_ENV }, timeout: 120_000 }
           );
         } catch (err: any) {
           const msg = redactToken(String(err.stderr || err.message), token);
           throw new TRPCError({ code: "BAD_REQUEST", message: `Clone failed: ${msg.split("\n").slice(-2).join(" ").slice(0, 200)}` });
         }
         const { stdout } = await execa("git", ["log", "-1", "--format=%H%n%an%n%cI%n%s"], { cwd: dir });
+        // The check reads files of a stranger's repository: never through a link to a file of this server.
+        await dropEscapingLinks(dir);
         const [sha, author, date, ...subject] = stdout.split("\n");
         const files = (await fs.readdir(dir, { withFileTypes: true }))
           .filter((f) => f.name !== ".git")
@@ -236,7 +247,7 @@ export const gitRouter = router({
         } catch (err: any) {
           throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
         }
-        const report = analyzeProject(buildRoot, { type: input.type ?? "auto", port: input.port ?? null });
+        const report = analyzeProject(buildRoot, { type: input.type ?? "auto", port: input.port ?? null, phpVersion: input.phpVersion && input.phpVersion !== "auto" ? input.phpVersion : null });
         return {
           rootDirectory,
           folders: appFolders(dir),

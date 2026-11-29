@@ -13,6 +13,8 @@ const buckets = new Map<string, Bucket>();
 export const LIMITS = {
   password: { max: 20, windowMs: 15 * 60_000 },
   code: { max: 20, windowMs: 15 * 60_000 },
+  // keyed by account (or by a known browser of that account), not by address: see services/signin.ts
+  account: { max: 10, windowMs: 15 * 60_000 },
 } as const;
 export type LimitKind = keyof typeof LIMITS;
 

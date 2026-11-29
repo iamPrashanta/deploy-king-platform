@@ -146,6 +146,8 @@ router.post("/github", async (req, res) => {
               branch,
               buildCommand: parentSite.buildCommand,
               startCommand: parentSite.startCommand,
+              rootDirectory: parentSite.rootDirectory,
+              phpVersion: parentSite.phpVersion,
               isPreview: true,
               isTemporary: true,
               expiresAt,

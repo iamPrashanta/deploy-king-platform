@@ -21,6 +21,10 @@ services:
     labels:
       traefik.http.routers.dk-panel.entrypoints: websecure
       traefik.http.routers.dk-panel.tls.certresolver: letsencrypt
+      # Browsers remember to use HTTPS for the panel (a year), so a later plain-HTTP link cannot be used to
+      # read the password. Only the panel's own address: apps decide for themselves.
+      traefik.http.routers.dk-panel.middlewares: dk-panel-hsts
+      traefik.http.middlewares.dk-panel-hsts.headers.stsSeconds: "31536000"
       # Plain HTTP only redirects to HTTPS.
       traefik.http.routers.dk-panel-http.rule: Host(`${PANEL_DOMAIN:-portal.localhost}`)
       traefik.http.routers.dk-panel-http.entrypoints: web

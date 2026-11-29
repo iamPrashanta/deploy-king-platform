@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { toast } from "sonner";
@@ -10,6 +10,47 @@ import { ThemeSwitch } from "@/components/theme";
 import { Spinner } from "@/components/ui";
 import { CodeInput } from "@/components/TwoStep";
 import { TWO_STEP_KEY } from "@/components/paths";
+
+/**
+ * The panel opened over plain HTTP from another computer: the password would cross the network unencrypted.
+ * (hardening) Shown only for addresses other than this computer, so a local or desktop install sees nothing.
+ */
+function PlainHttpNotice() {
+  const [show, setShow] = useState(false);
+  const [https, setHttps] = useState<string | null>(null);
+  useEffect(() => {
+    const h = window.location.hostname;
+    const local = h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "[::1]" || /^127\./.test(h);
+    const plain = window.location.protocol === "http:" && !local;
+    setShow(plain);
+    if (!plain) return;
+    fetch("/panel-address", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setHttps(typeof d?.https === "string" ? d.https : null))
+      .catch(() => {});
+  }, []);
+  if (!show) return null;
+  // One block inside the notice: .notice is a flex row, and loose text beside a <code> became three columns.
+  return (
+    <div className="notice bad" style={{ marginBottom: 16 }} role="alert">
+      <div>
+        <strong>This page is not encrypted.</strong> Your password would cross the internet in plain text.{" "}
+        {https ? (
+          <>
+            Sign in at the encrypted address instead:{" "}
+            <a href={https + window.location.pathname + window.location.search} style={{ fontWeight: 600, overflowWrap: "anywhere" }}>
+              {https.replace(/^https:\/\//, "")}
+            </a>
+          </>
+        ) : (
+          <>
+            Give the server a domain to turn HTTPS on: <code style={{ whiteSpace: "nowrap" }}>sudo bash install.sh --domain example.com</code>. Until then, sign in only from a network you trust.
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function LoginForm() {
   const [username, setUsername] = useState("");
@@ -26,6 +67,8 @@ function LoginForm() {
 
   const signedIn = (data: any) => {
     localStorage.setItem("token", data.token);
+    // "This browser signed in before": it keeps its own limit on wrong passwords (hardening).
+    if (typeof data.device === "string") localStorage.setItem("dk-device", data.device);
     if (recovery && typeof data.recoveryLeft === "number") toast.warning(`${data.recoveryLeft} recovery code${data.recoveryLeft === 1 ? "" : "s"} left. Make new ones in Settings › Sign-in.`);
     router.push(data.user?.mustChangePassword ? "/setup/password" : "/");
   };
@@ -65,6 +108,7 @@ function LoginForm() {
           Deploy King
         </div>
         <div className="card card-pad" style={{ padding: 28 }}>
+          <PlainHttpNotice />
           {challenge ? (
             <>
               <h1>2-step sign-in</h1>
@@ -99,7 +143,7 @@ function LoginForm() {
             onSubmit={(e) => {
               e.preventDefault();
               setError("");
-              login.mutate({ username: username.trim(), password });
+              login.mutate({ username: username.trim(), password, device: localStorage.getItem("dk-device") ?? undefined });
             }}
           >
             <div className="field">

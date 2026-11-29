@@ -9,6 +9,7 @@ import { db, users } from "@dbbkp/db";
 import { eq } from "drizzle-orm";
 import { logAudit } from "@dbbkp/audit";
 import { verifyToken } from "../middleware/requireAuth";
+import { clientAddress } from "../services/clientAddress";
 import { hasPermission, PERMISSIONS } from "../utils/rbac";
 import { inside, rootFor } from "../trpc/routers/files.router";
 
@@ -122,7 +123,7 @@ router.post("/upload", (req, res, next) => {
       await fs.move(f.path, to, { overwrite: true });
       saved.push(name);
     }
-    logAudit("file_upload", { actorId: user.sub, targetId: r.site.id, targetType: "site", targetName: r.site.domain, metadata: { volume, path: q(req.query.path) || "/", files: saved, bytes: files.reduce((n, f) => n + f.size, 0) }, ip: (req.headers["x-forwarded-for"] as string)?.split(",")[0] || req.socket.remoteAddress || undefined });
+    logAudit("file_upload", { actorId: user.sub, targetId: r.site.id, targetType: "site", targetName: r.site.domain, metadata: { volume, path: q(req.query.path) || "/", files: saved, bytes: files.reduce((n, f) => n + f.size, 0) }, ip: clientAddress(req) ?? undefined });
     return res.json({ saved });
   } catch (e) {
     return fail(res, e);

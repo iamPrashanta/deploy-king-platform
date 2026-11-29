@@ -22,16 +22,23 @@ export async function verifyToken(token: string | undefined | null): Promise<Aut
   if (!payload?.sub || !payload?.sid) return null;
 
   const [row] = await db
-    .select({ expiresAt: sessions.expiresAt, role: users.role, username: users.username })
+    .select({ expiresAt: sessions.expiresAt, lastActivityAt: sessions.lastActivityAt, role: users.role, username: users.username, suspendedAt: users.suspendedAt, mustChangePassword: users.mustChangePassword })
     .from(sessions)
     .innerJoin(users, eq(sessions.userId, users.id))
     .where(eq(sessions.id, payload.sid))
     .limit(1);
 
+  // The same rules as the tRPC check (trpc/trpc.ts): expired, idle for 30 minutes, suspended, or still
+  // owing the first password change. Before, the REST routes and the WebSocket only looked at expiry.
   if (!row || row.expiresAt < new Date()) return null;
+  if (row.suspendedAt || row.mustChangePassword) return null;
+  if (row.lastActivityAt && Date.now() - row.lastActivityAt.getTime() > IDLE_TIMEOUT_MS) return null;
   // Role comes from the database, not the token, so a demotion applies immediately.
   return { sub: payload.sub, sid: payload.sid, username: row.username, role: row.role };
 }
+
+/** Same as trpc/trpc.ts. */
+export const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 /** Express guard for the legacy REST routes. */
 export async function requireAuth(req: Request, res: Response, next: NextFunction) {

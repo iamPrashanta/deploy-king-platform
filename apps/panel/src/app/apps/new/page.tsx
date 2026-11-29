@@ -17,13 +17,20 @@ import { useCan } from "@/components/useCan";
 type SourceKind = "github" | "url" | "image";
 type Step = "source" | "check" | "configure";
 
+// Same values and order as BUILD_TYPES in packages/buildplan (a buildplan test keeps them in step).
 const BUILD_AS = [
   { v: "auto", l: "Detect automatically" },
   { v: "node", l: "Node.js" },
+  { v: "bun", l: "Bun" },
+  { v: "deno", l: "Deno" },
   { v: "static", l: "Static files" },
   { v: "python", l: "Python" },
   { v: "php", l: "PHP" },
+  { v: "ruby", l: "Ruby" },
   { v: "go", l: "Go" },
+  { v: "rust", l: "Rust" },
+  { v: "java", l: "Java" },
+  { v: "dotnet", l: ".NET" },
   { v: "docker", l: "Dockerfile in the repo" },
 ];
 
@@ -109,8 +116,12 @@ export default function NewAppPage() {
   }, [repos.data, repoQuery]);
 
   const baseDomain = info.data?.baseDomain ?? "localhost";
-  const domain = useCustom ? customDomain.trim().toLowerCase() : `${slug(name)}.${baseDomain}`;
-  const url = appUrl(domain, info.data);
+  // The app always gets its own address; "Use my own domain" adds the custom one next to it after creating
+  // (Domains tab: DNS check, www redirect, HTTPS once DNS points here).
+  const domain = `${slug(name)}.${baseDomain}`;
+  const own = customDomain.trim().toLowerCase();
+  const url = appUrl(useCustom && own ? own : domain, info.data);
+  const addDomain = trpc.domains.add.useMutation();
 
   const runCheck = (folder: string = rootDir) => {
     setStep("check");
@@ -150,9 +161,9 @@ export default function NewAppPage() {
         .map((e) => ({
           key: e.key,
           value: e.appUrl ? url : e.canGenerate ? generateSecret(e.generator) : e.value,
-          hint: e.example && e.placeholder ? `e.g. ${e.example}` : undefined,
+          hint: e.note ?? (e.example && e.placeholder ? `e.g. ${e.example}` : undefined),
           generator: e.canGenerate ? e.generator ?? "hex" : undefined,
-          required: (e.placeholder && !e.canGenerate) || needFor.has(e.key),
+          required: !!e.required || needFor.has(e.key),
         }));
       for (const k of needFor) if (k && !rows.some((r) => r.key === k)) rows.push({ key: k, value: "", required: true });
       setEnv(rows);
@@ -190,8 +201,17 @@ export default function NewAppPage() {
         allowOverCapacity: fit.allowOverCapacity,
       } as any,
       {
-        onSuccess: (site: any) => {
+        onSuccess: async (site: any) => {
           toast.success("Deploy started");
+          if (useCustom && own) {
+            try {
+              await addDomain.mutateAsync({ siteId: site.id, hostname: own });
+              router.push(`/apps/${site.id}?tab=domains`);
+              return;
+            } catch (e) {
+              toast.error(`The app was created, but ${own} was not added: ${errMsg(e)}`);
+            }
+          }
           router.push(`/apps/${site.id}`);
         },
         onError: (e) => {
@@ -228,7 +248,7 @@ export default function NewAppPage() {
             ))}
             <Link href="/templates" className="option">
               <span className="oi"><LayoutTemplate size={17} /></span>
-              <span><span className="strong">Template</span><br /><span className="muted small">n8n, Uptime Kuma, Gitea…</span></span>
+              <span><span className="strong">Template</span><br /><span className="muted small">Laravel, Next.js, n8n…</span></span>
             </Link>
           </div>
 
@@ -480,19 +500,18 @@ export default function NewAppPage() {
             <div className="card">
               <div className="card-head"><h3>Name and address</h3></div>
               <div className="card-body">
-                {!useCustom ? (
-                  <div className="field">
-                    <label className="label">Name</label>
-                    <div className="input-group">
-                      <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-                      <span className="addon mono" style={{ fontSize: 12.5 }}>.{baseDomain}</span>
-                    </div>
+                <div className="field">
+                  <label className="label">Name</label>
+                  <div className="input-group">
+                    <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+                    <span className="addon mono" style={{ fontSize: 12.5 }}>.{baseDomain}</span>
                   </div>
-                ) : (
+                </div>
+                {useCustom && (
                   <div className="field">
                     <label className="label">Domain</label>
-                    <input className="input" placeholder="app.example.com" value={customDomain} onChange={(e) => setCustomDomain(e.target.value)} />
-                    <div className="hint">Point an A record for this domain at this server. HTTPS is issued automatically when TLS is on.</div>
+                    <input className="input" placeholder="example.com" value={customDomain} onChange={(e) => setCustomDomain(e.target.value)} />
+                    <div className="hint">Added after the app is created. The Domains tab then shows which DNS records to set; HTTPS follows once they point here. The www name comes with it.</div>
                   </div>
                 )}
                 <label className="check small">
@@ -505,7 +524,7 @@ export default function NewAppPage() {
             <div className="card">
               <div className="card-head">
                 <h3>Environment variables</h3>
-                <span className="right faint small">{missing ? <span className="warn-text">{missing} required without a value</span> : `${env.length} variables`}</span>
+                <span className="right faint small">{missing ? <span className="warn-text">{missing} required without a value</span> : `${env.length} variable${env.length === 1 ? "" : "s"}`}</span>
               </div>
               <div className="card-body">
                 {kind !== "image" && report?.env.length ? (
@@ -559,7 +578,7 @@ export default function NewAppPage() {
                 The build log streams live. If something comes up mid-deploy (a different port, another Node.js version), the deploy pauses and asks you here.
               </div>
               <div style={{ marginTop: 14 }}><FitNotice state={fit} /></div>
-              <button className="btn btn-primary btn-lg btn-block" style={{ marginTop: 16 }} disabled={create.isLoading || fit.blocked || !domain || (useCustom ? !customDomain : !name)} onClick={deploy}>
+              <button className="btn btn-primary btn-lg btn-block" style={{ marginTop: 16 }} disabled={create.isLoading || fit.blocked || !domain || !name || (useCustom && !own)} onClick={deploy}>
                 {create.isLoading ? <Spinner /> : <><Rocket size={15} /> Deploy</>}
               </button>
               <button className="btn btn-ghost btn-block" style={{ marginTop: 6 }} onClick={() => setStep(kind === "image" ? "source" : "check")}>

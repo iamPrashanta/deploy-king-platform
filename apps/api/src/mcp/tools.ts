@@ -2,6 +2,10 @@ import type { AppRouter } from "../trpc";
 import { BASE_DOMAIN, PUBLIC_HTTP_PORT, TLS_ENABLED } from "../config";
 import type { TokenScope } from "../services/apiTokens";
 import { anyObj, bool, int, obj, str, strList, strMap, type InputSchema } from "./schema";
+import { BUILD_TYPES, PHP_VERSIONS } from "@dbbkp/buildplan";
+
+const buildAs = str(`How to build a repository: ${BUILD_TYPES.map((b) => `${b.value} (${b.label})`).join(", ")}. Leave out for auto.`, { enum: BUILD_TYPES.map((b) => b.value) });
+const phpVersion = str("PHP version for PHP apps. Leave out (or auto) to use the lowest version composer.json accepts.", { enum: ["auto", ...PHP_VERSIONS] });
 
 export type Caller = ReturnType<AppRouter["createCaller"]>;
 export type ToolCtx = { caller: Caller; user: { sub: string; username: string; role: string } };
@@ -115,6 +119,26 @@ async function waitDeployment(t: ToolCtx, site: any, deploymentId: string | unde
   }
 }
 
+const domainBrief = (d: any) => ({
+  domain: d.display,
+  role: d.role,
+  redirectsTo: d.redirectsTo ?? undefined,
+  status: d.statusText,
+  message: d.message ?? undefined,
+  recordsToCreate: d.status === "active" ? undefined : d.records.map((r: any) => r.text),
+  url: d.url,
+  cloudflare: d.cloudflare ?? undefined,
+});
+
+async function findDomain(t: ToolCtx, app: string, domain: string) {
+  const s = await findApp(t, app);
+  const r: any = await t.caller.domains.list({ siteId: s.id });
+  const want = String(domain).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/[/:].*$/, "").replace(/\.$/, "");
+  const d = r.domains.find((x: any) => x.hostname === want || x.display === want);
+  if (!d) throw new ToolError(`${s.domain} has no domain "${domain}". Its domains: ${r.domains.map((x: any) => x.display).join(", ") || "none"}.`);
+  return { s, d };
+}
+
 // ─── The tools ───────────────────────────────────────────────────────────────
 export const TOOLS: Tool[] = [
   {
@@ -207,12 +231,14 @@ export const TOOLS: Tool[] = [
         repoUrl: str("https:// git URL, e.g. https://github.com/owner/repo"),
         branch: str("Branch", { maxLength: 100 }),
         rootDirectory: str("Check this folder instead of the repository root (see appFolders in the result)", { maxLength: 255 }),
+        buildAs,
+        phpVersion,
       },
       ["repoUrl"]
     ),
     annotations: { readOnlyHint: true, openWorldHint: true },
     run: async (a, t) => {
-      const r: any = await t.caller.git.inspect({ repoUrl: a.repoUrl, branch: a.branch || "main", rootDirectory: a.rootDirectory });
+      const r: any = await t.caller.git.inspect({ repoUrl: a.repoUrl, branch: a.branch || "main", rootDirectory: a.rootDirectory, type: a.buildAs, phpVersion: a.phpVersion });
       const p = r.report ?? {};
       return {
         repo: a.repoUrl,
@@ -226,7 +252,18 @@ export const TOOLS: Tool[] = [
         runtime: p.runtime,
         port: p.port,
         checks: p.checks,
-        variables: (p.env ?? []).map((e: any) => ({ key: e.key, example: e.example, canGenerate: e.canGenerate, note: e.placeholder ? "placeholder in the repo, set a real value" : undefined })),
+        // Only required ones need a value from the user; canGenerate ones are made by Deploy King; setByDeployKing ones are left out.
+        variables: (p.env ?? []).filter((e: any) => !e.platform).map((e: any) => ({
+          key: e.key,
+          example: e.example || undefined,
+          required: e.required || undefined,
+          canGenerate: e.canGenerate || undefined,
+          isAppUrl: e.appUrl || undefined,
+          note: e.note ?? (e.placeholder && e.example ? "example value in the repo" : undefined),
+        })),
+        versions: p.versions,
+        keepsDataIn: p.volumes?.length ? p.volumes.map((v: any) => v.mountPath) : undefined,
+        suggestions: p.suggestions?.length ? p.suggestions : undefined,
         services: p.services,
         questions: p.questions,
         error: p.error,
@@ -331,7 +368,7 @@ export const TOOLS: Tool[] = [
   {
     name: "create_app",
     title: "Create and deploy an app",
-    description: `Creates an app from a git repository (repoUrl) or a container image (image) and starts its first deploy. A plain name becomes <name>.${BASE_DOMAIN}. For repositories, run check_repo first and pass the port and variables it reports. Then call wait_for_deploy.`,
+    description: `Creates an app from a git repository (repoUrl) or a container image (image) and starts its first deploy. A plain name becomes <name>.${BASE_DOMAIN}. For repositories, run check_repo first and pass the port and the variables it marks required (secrets it can generate and the app's address are set by Deploy King). Then call wait_for_deploy.`,
     scope: "deploy",
     inputSchema: obj(
       {
@@ -344,6 +381,8 @@ export const TOOLS: Tool[] = [
         buildVariables: strList("Names from variables that the build itself reads (NEXT_PUBLIC_*, VITE_* and similar). Those prefixes are detected without listing them."),
         rootDirectory: str("Folder inside the repository to build, for repositories with several apps, e.g. apps/web", { maxLength: 255 }),
         memoryMb: int("Memory limit in MB", { minimum: 128, maximum: 65536 }),
+        buildAs,
+        phpVersion,
       },
       ["name"]
     ),
@@ -358,7 +397,8 @@ export const TOOLS: Tool[] = [
       const s: any = await t.caller.sites.create({
         domain,
         source: a.image ? "image" : "git",
-        runtime: a.image ? "image" : "auto",
+        runtime: a.image ? "image" : a.buildAs || "auto",
+        ...(a.image || !a.phpVersion ? {} : { phpVersion: a.phpVersion }),
         repoUrl: a.repoUrl,
         branch: a.branch || "main",
         image: a.image,
@@ -626,6 +666,82 @@ export const TOOLS: Tool[] = [
         variable: variable || undefined,
         hint: variable ? `${variable} is set (the value is never shown). Call deploy_app with restartOnly to use it now.` : "Created. The password was not stored anywhere you can read.",
       };
+    },
+  },
+
+  // ─── Custom domains (domains agent) ──────────────────────────────────────
+  {
+    name: "list_domains",
+    title: "List an app's domains",
+    description:
+      "An app's custom domains: role (primary, alias = also serves the app, redirect = sends visitors to the primary), status (Waiting for DNS, Issuing certificate, Active, Problem), what is wrong, and the exact DNS records to create. The app's own address <name>.<base domain> always works and is not listed.",
+    scope: "read",
+    inputSchema: obj({ app: appRef }, ["app"]),
+    annotations: { readOnlyHint: true },
+    run: async (a, t) => {
+      const s = await findApp(t, a.app);
+      const r: any = await t.caller.domains.list({ siteId: s.id });
+      return { app: s.domain, ownAddress: r.builtIn.url, cloudflareConnected: r.cloudflare.connected, domains: r.domains.map(domainBrief) };
+    },
+  },
+  {
+    name: "add_domain",
+    title: "Attach a domain to an app",
+    description:
+      "Attaches a domain such as example.com to an app. By default the www name is added too and redirects to it (or the bare name, when www.… is given). HTTPS is issued by itself once DNS points at this server. When Cloudflare is connected and holds the domain, the DNS records are made there; otherwise the result lists the records the user must create. If Cloudflare already has other records for the name, nothing is replaced: ask the user, then call again with replace true. No wildcards.",
+    scope: "deploy",
+    inputSchema: obj(
+      {
+        app: appRef,
+        domain: str("The domain, e.g. example.com or shop.example.com", { maxLength: 300 }),
+        www: bool("Also add the www name (or the bare name) and redirect it to this one", true),
+        proxied: bool("Cloudflare only: send visitors through Cloudflare's proxy", false),
+        replace: bool("Cloudflare only: replace records the name already has there (ask the user first)", false),
+      },
+      ["app", "domain"]
+    ),
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    run: async (a, t) => {
+      const s = await findApp(t, a.app);
+      const r: any = await t.caller.domains.add({ siteId: s.id, hostname: a.domain, www: a.www, proxied: a.proxied, replace: a.replace });
+      const conflicts = r.cloudflare.filter((c: any) => c.status === "conflict");
+      return {
+        app: s.domain,
+        added: r.added.map(domainBrief),
+        skipped: r.skipped,
+        cloudflare: r.cloudflare.map((c: any) => ({ domain: c.hostname, result: c.status, message: c.message })),
+        hint: conflicts.length
+          ? "Cloudflare already has records for a name. Show them to the user and ask before calling add_domain again with replace true (or remove_domain and add again)."
+          : r.added.every((d: any) => d.status === "active")
+            ? "Live. Give the user the address."
+            : "Tell the user which records to create (records), or wait for Cloudflare's. Call check_domain after a few minutes; DNS can take up to an hour.",
+      };
+    },
+  },
+  {
+    name: "check_domain",
+    title: "Check a domain now",
+    description: "Looks a domain's DNS up now (instead of waiting for the next scheduled check) and says whether it points at this server and whether HTTPS is ready.",
+    scope: "deploy",
+    inputSchema: obj({ app: appRef, domain: str("The domain, e.g. example.com", { maxLength: 300 }) }, ["app", "domain"]),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    run: async (a, t) => {
+      const { s, d } = await findDomain(t, a.app, a.domain);
+      const r: any = await t.caller.domains.check({ id: d.id });
+      return { app: s.domain, domain: domainBrief(r.domain) };
+    },
+  },
+  {
+    name: "remove_domain",
+    title: "Remove a domain from an app",
+    description: "Detaches a custom domain from an app. A DNS record Deploy King made for it in Cloudflare is deleted; records it did not make are left alone. Ask the user first.",
+    scope: "deploy",
+    inputSchema: obj({ app: appRef, domain: str("The domain, e.g. www.example.com", { maxLength: 300 }) }, ["app", "domain"]),
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    run: async (a, t) => {
+      const { s, d } = await findDomain(t, a.app, a.domain);
+      const r: any = await t.caller.domains.remove({ id: d.id });
+      return { app: s.domain, removed: r.removed, cloudflareRecordDeleted: r.cloudflareRecordDeleted, warning: r.warning ?? undefined, remaining: r.domains.map((x: any) => x.hostname) };
     },
   },
 
