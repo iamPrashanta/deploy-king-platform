@@ -199,8 +199,9 @@ function Deployments({ site, selectedId, onSelect }: { site: any; selectedId: st
               <div className="notice bad">
                 <AlertTriangle size={16} className="bad-text" />
                 <div style={{ minWidth: 0 }}>
-                  <div className="strong">Deploy failed</div>
-                  <div className="small mono" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{String(d.error).split("\n--- last output ---")[0]}</div>
+                  {/* A known cause comes first as one plain sentence, then "Details:" and the raw error. */}
+                  <div className="strong">{String(d.error).includes("\n\nDetails: ") ? String(d.error).split("\n\nDetails: ")[0] : "Deploy failed"}</div>
+                  <div className="small mono" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{String(d.error).split("\n\nDetails: ").pop()!.split("\n--- last output ---")[0]}</div>
                 </div>
               </div>
             )}

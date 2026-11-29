@@ -16,5 +16,5 @@ export function sourceLabel(s: any) {
   return { icon: <Upload size={13} />, text: "Uploaded ZIP" };
 }
 
-export const RUNTIME: Record<string, string> = { auto: "Auto", static: "Static", node: "Node.js", python: "Python", php: "PHP", go: "Go", docker: "Dockerfile", image: "Image" };
+export const RUNTIME: Record<string, string> = { auto: "Auto", static: "Static", "node-static": "Static build", node: "Node.js", bun: "Bun", deno: "Deno", python: "Python", php: "PHP", ruby: "Ruby", go: "Go", rust: "Rust", java: "Java", dotnet: ".NET", docker: "Dockerfile", image: "Image" };
 

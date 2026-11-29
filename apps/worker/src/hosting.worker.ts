@@ -10,9 +10,23 @@ import fs from "fs-extra";
 import path from "path";
 import crypto from "node:crypto";
 import * as tar from "tar";
-import { decrypt } from "@dbbkp/security";
+import { decrypt, encrypt } from "@dbbkp/security";
 import { dropEscapingLinks } from "@dbbkp/backup";
-import { createBuildPlan, GENERATED_DOCKERFILE, gitAuthArgs, redactToken, resolveBuildRoot, withBuildArgs, NODE_VERSIONS, type BuildPlan } from "./deploy/detect";
+import {
+  createBuildPlan,
+  explainFailure,
+  generateSecret,
+  GENERATED_DIR,
+  GENERATED_DOCKERFILE,
+  gitAuthArgs,
+  isExplicitPhp,
+  redactToken,
+  resolveBuildRoot,
+  withBuildArgs,
+  NODE_VERSIONS,
+  type BuildPlan,
+  type SiteBuildSettings,
+} from "./deploy/detect";
 import { PassThrough } from "node:stream";
 import { fireDeployEvent } from "./automation.worker";
 import { alertDeployFailed } from "@dbbkp/notify";
@@ -276,6 +290,12 @@ async function buildImage(docRoot: string, plan: BuildPlan, imageTag: string, lo
   const buildKeys = Object.keys(buildVars);
   if (plan.dockerfile !== null) {
     await fs.writeFile(path.join(docRoot, plan.dockerfilePath), withBuildArgs(plan.dockerfile, buildKeys));
+    // Start scripts and server settings the generated Dockerfile copies in (removed again after the build).
+    for (const [rel, text] of Object.entries(plan.files ?? {})) {
+      const target = path.resolve(docRoot, rel);
+      if (!target.startsWith(path.resolve(docRoot, GENERATED_DIR) + path.sep)) throw new Error(`Refusing to write build file ${rel}`);
+      await fs.outputFile(target, text, { mode: 0o644 });
+    }
   }
   if (buildKeys.length) {
     log.line(`Build-time variables: ${buildKeys.join(", ")}`);
@@ -608,18 +628,6 @@ class PortMismatch extends Error {
   }
 }
 
-/** Recognises build failures that another Node.js version usually fixes. */
-function nodeVersionHint(text: string): { hint: string; suggest: string } | null {
-  if (/ERR_OSSL_EVP_UNSUPPORTED|digital envelope routines::unsupported/.test(text))
-    return { hint: "This looks like an older webpack build that needs Node.js 16.", suggest: "16" };
-  if (/EBADENGINE|engine "node" is incompatible|Unsupported engine|requires? (?:a )?Node(?:\.js)? (?:version )?[>=^~]/i.test(text)) {
-    const want = text.match(/(?:Required|wanted)[^\n]*?"node"\s*:\s*"[^"\d]*(\d{2})/i)?.[1];
-    return { hint: "A dependency asks for a different Node.js version.", suggest: want && NODE_VERSIONS.includes(want) ? want : "20" };
-  }
-  if (/gyp ERR!|node-gyp/.test(text)) return { hint: "A native module failed to compile, which often means it does not support this Node.js version yet.", suggest: "20" };
-  return null;
-}
-
 async function pruneImages(site: Site, keepTag: string) {
   const repo = repoName(site);
   const recent = await db
@@ -644,6 +652,61 @@ async function pruneImages(site: Site, keepTag: string) {
       }
     }
   }
+}
+
+// ─── What the plan needs from the app ────────────────────────────────────────
+
+/** The build settings of a site. "auto" (or nothing) lets the planner pick the PHP version from composer.json. */
+function buildSettings(site: Site): SiteBuildSettings {
+  return {
+    type: site.type,
+    buildCommand: site.buildCommand,
+    startCommand: site.startCommand,
+    port: site.port,
+    nodeVersion: site.nodeVersion,
+    phpVersion: isExplicitPhp(site.phpVersion) ? site.phpVersion : null,
+  };
+}
+
+/**
+ * Adds the folders the plan keeps (Laravel's storage/, WordPress uploads) to the app's volumes, once. They are saved
+ * on the app, so rollbacks, restarts and workers mount them too, and Settings lists them.
+ */
+async function applyPlanVolumes(site: Site, plan: BuildPlan, log: DeployLog) {
+  const current = ((site.volumes ?? []) as SiteVolume[]).slice();
+  const added: SiteVolume[] = [];
+  for (const v of plan.volumes ?? []) {
+    if (current.some((c) => c.name === v.name || c.mountPath === v.mountPath)) continue;
+    current.push({ name: v.name, mountPath: v.mountPath });
+    added.push({ name: v.name, mountPath: v.mountPath });
+  }
+  if (!added.length) return;
+  await db.update(sites).set({ volumes: current, updatedAt: new Date() }).where(eq(sites.id, site.id));
+  site.volumes = current;
+  for (const v of added) log.line(`Keeping ${v.mountPath} on the volume "${v.name}" (${plan.volumes!.find((p) => p.name === v.name)?.why ?? "kept across deploys"})`);
+}
+
+/**
+ * Secrets the app needs (Laravel's APP_KEY, Rails' SECRET_KEY_BASE) are made once, stored encrypted as the app's
+ * variables like any other, and never changed by a later deploy. The app's address goes into variables such as
+ * APP_URL when the user has not set them.
+ */
+async function applyPlanVariables(site: Site, plan: BuildPlan, log: DeployLog) {
+  const rows = await db.select({ key: siteEnvVars.key }).from(siteEnvVars).where(eq(siteEnvVars.siteId, site.id));
+  const have = new Set(rows.map((r) => r.key));
+  const add: Array<{ key: string; value: string; why: string }> = [];
+  for (const s of plan.secrets ?? []) if (!have.has(s.key)) add.push({ key: s.key, value: generateSecret(s.generator), why: `generated: ${s.why}` });
+  for (const k of plan.appUrlVars ?? []) if (!have.has(k)) add.push({ key: k, value: publicUrl(site.domain), why: "the app's address" });
+  for (const v of add) {
+    await db.insert(siteEnvVars).values({ siteId: site.id, key: v.key, ...encrypt(v.value), buildTime: false }).onConflictDoNothing();
+    log.line(`Variable ${v.key} set (${v.why})`);
+  }
+}
+
+/** The error saved on a failed deploy: the plain explanation first, when the cause is known, then the details. */
+function failureText(message: string, log: DeployLog, stage: "build" | "start", plan: BuildPlan | null, port: number | null) {
+  const e = explainFailure({ stage, message, log: log.tail(), php: plan?.versions?.php?.version ?? null, node: plan?.versions?.node?.version ?? null, port });
+  return e ? { text: `${e.sentence}\n\nDetails: ${message}`, explanation: e } : { text: message, explanation: null };
 }
 
 // ─── Deploy ──────────────────────────────────────────────────────────────────
@@ -684,6 +747,9 @@ async function deploySite(job: Job<DeployJobData>) {
   const log = new DeployLog(deployment.id, site.domain);
   const repo = repoName(site);
   let newContainer: Docker.Container | null = null;
+  // For the explanation of a failure: where it stopped, and what the build planned.
+  let stage: "build" | "start" = "build";
+  let lastPlan: BuildPlan | null = null;
 
   await db.update(deployments).set({ status: "building", startedAt }).where(eq(deployments.id, deployment.id));
   await db.update(sites).set({ status: "provisioning", updatedAt: new Date() }).where(eq(sites.id, site.id));
@@ -697,6 +763,7 @@ async function deploySite(job: Job<DeployJobData>) {
     let commitSha = deployment.commitSha;
     let commitMessage = deployment.commitMessage;
     let chosenNodeVersion: string | null = null;
+    let chosenPhpVersion: string | null = null;
 
     // ── 1. Decide what to run ────────────────────────────────────────────────
     let reused: Deployment | undefined;
@@ -765,9 +832,33 @@ async function deploySite(job: Job<DeployJobData>) {
       if (buildRoot !== docRoot) log.line(`Building from the folder ${site.rootDirectory}`);
       const buildVars = await siteBuildVars(site);
 
-      let settings: Site = { ...site };
+      let settings = buildSettings(site);
       let plan = createBuildPlan(buildRoot, settings);
+      lastPlan = plan;
       for (const note of plan.notes) log.line(note);
+
+      // The PHP version the user picked cannot build this project: ask before building, not after a failed build.
+      const php = plan.versions?.php;
+      if (php?.needed) {
+        const answer = await ask(deployment.id, log, {
+          id: `php-version-${php.needed}`,
+          kind: "confirm",
+          title: `This project needs PHP ${php.needed}`,
+          detail: `The app is set to PHP ${php.version}, but the project asks for ${php.constraint ?? `PHP ${php.needed}`}. Build with PHP ${php.needed}? Deploy King remembers it.`,
+          options: [
+            { value: php.needed, label: `Build with PHP ${php.needed}` },
+            { value: "keep", label: `Try PHP ${php.version} anyway` },
+          ],
+          default: php.needed,
+        });
+        if (answer && answer !== "keep" && isExplicitPhp(answer)) {
+          settings = { ...settings, phpVersion: answer };
+          chosenPhpVersion = answer;
+          plan = createBuildPlan(buildRoot, settings);
+          lastPlan = plan;
+          for (const note of plan.notes) log.line(note);
+        }
+      }
 
       runtime = plan.runtime;
       port = plan.port;
@@ -791,38 +882,74 @@ async function deploySite(job: Job<DeployJobData>) {
         .set({ runtime, port, commitSha, commitMessage: commitMessage?.slice(0, 500) ?? null })
         .where(eq(deployments.id, deployment.id));
 
-      for (let attempt = 0; ; attempt++) {
+      const askedBuild = new Set<string>();
+      for (;;) {
         try {
           await buildImage(buildRoot, plan, imageTag, log, buildVars);
           break;
         } catch (err: any) {
-          const nodeBuild = plan.runtime === "node" || plan.runtime === "node-static";
-          const hint = attempt === 0 && nodeBuild ? nodeVersionHint(`${err?.message ?? ""}\n${log.tail()}`) : null;
-          if (!hint) throw err;
-          const current = plan.notes.join(" ").match(/Node\.js (\d+)/)?.[1] ?? "22";
-          const choices = NODE_VERSIONS.filter((v) => v !== current);
-          const answer = await ask(deployment.id, log, {
-            id: "node-version",
-            kind: "select",
-            title: `The build failed on Node.js ${current}`,
-            detail: `${hint.hint} Retry with another version? The current version keeps serving until the new one is healthy.`,
-            options: [
-              ...choices.map((v) => ({ value: v, label: `Retry with Node.js ${v}`, detail: v === hint.suggest ? "Suggested" : undefined })),
-              { value: "stop", label: "Stop the deploy" },
-            ],
-            default: choices.includes(hint.suggest) ? hint.suggest : choices[0],
-          });
-          if (!answer || answer === "stop" || !NODE_VERSIONS.includes(answer)) throw err;
-          settings = { ...settings, nodeVersion: answer };
-          chosenNodeVersion = answer;
+          // A known cause that one answer can fix (another PHP or Node.js version) pauses the deploy and asks.
+          const why = explainFailure({ stage: "build", message: String(err?.message ?? ""), log: log.tail(), php: plan.versions?.php?.version ?? null, node: plan.versions?.node?.version ?? null });
+          const fix = why?.fix;
+          if (fix?.kind === "php-version" && !askedBuild.has("php")) {
+            askedBuild.add("php");
+            log.line(`What went wrong: ${why!.sentence}`);
+            const answer = await ask(deployment.id, log, {
+              id: `php-version-${fix.version}`,
+              kind: "confirm",
+              title: `This project needs PHP ${fix.version}`,
+              detail: `${why!.sentence} The current version keeps serving until the new one is healthy.`,
+              options: [
+                { value: fix.version, label: `Build with PHP ${fix.version}` },
+                { value: "stop", label: "Stop the deploy" },
+              ],
+              default: fix.version,
+            });
+            if (!answer || answer === "stop" || !isExplicitPhp(answer)) throw err;
+            settings = { ...settings, phpVersion: answer };
+            chosenPhpVersion = answer;
+          } else if (fix?.kind === "node-version" && !askedBuild.has("node") && (plan.runtime === "node" || plan.runtime === "node-static" || plan.versions?.node)) {
+            askedBuild.add("node");
+            const current = plan.versions?.node?.version ?? "22";
+            const choices = NODE_VERSIONS.filter((v) => v !== current);
+            log.line(`What went wrong: ${why!.sentence}`);
+            const answer = await ask(deployment.id, log, {
+              id: "node-version",
+              kind: "select",
+              title: `The build failed on Node.js ${current}`,
+              detail: `${why!.sentence} The current version keeps serving until the new one is healthy.`,
+              options: [
+                ...choices.map((v) => ({ value: v, label: `Retry with Node.js ${v}`, detail: v === fix.version ? "Suggested" : undefined })),
+                { value: "stop", label: "Stop the deploy" },
+              ],
+              default: choices.includes(fix.version) ? fix.version : choices[0],
+            });
+            if (!answer || answer === "stop" || !NODE_VERSIONS.includes(answer)) throw err;
+            settings = { ...settings, nodeVersion: answer };
+            chosenNodeVersion = answer;
+          } else {
+            throw err;
+          }
           plan = createBuildPlan(buildRoot, settings);
-          log.line(`Rebuilding with Node.js ${answer}`);
+          lastPlan = plan;
+          log.line(`Rebuilding${chosenPhpVersion ? ` with PHP ${settings.phpVersion}` : ""}${settings.nodeVersion && chosenNodeVersion ? ` with Node.js ${settings.nodeVersion}` : ""}`);
           for (const note of plan.notes) log.line(note);
         } finally {
-          if (plan.dockerfile !== null) await fs.remove(path.join(buildRoot, GENERATED_DOCKERFILE)).catch(() => {});
+          if (plan.dockerfile !== null) {
+            await fs.remove(path.join(buildRoot, GENERATED_DOCKERFILE)).catch(() => {});
+            await fs.remove(path.join(buildRoot, GENERATED_DIR)).catch(() => {});
+          }
         }
       }
+
+      // What the release needs from the app before it starts: kept folders, generated secrets, its address.
+      await applyPlanVolumes(site, plan, log);
+      await applyPlanVariables(site, plan, log);
+      for (const sg of plan.suggestions ?? []) {
+        log.line(`Suggestion: add a ${sg.kind === "worker" ? "worker" : "scheduled job"} "${sg.command}"${sg.kind === "job" ? ` every minute (${sg.schedule})` : ""}. ${sg.why}`);
+      }
     }
+    stage = "start";
 
     await db
       .update(deployments)
@@ -971,6 +1098,7 @@ async function deploySite(job: Job<DeployJobData>) {
         currentTag: imageTag,
         port,
         ...(chosenNodeVersion ? { nodeVersion: chosenNodeVersion } : {}),
+        ...(chosenPhpVersion ? { phpVersion: chosenPhpVersion } : {}),
         ...(chosenMemory ? { memoryLimit: chosenMemory } : {}),
         sslEnabled: TLS_ENABLED,
         nginxConfig: "traefik: docker labels",
@@ -992,8 +1120,12 @@ async function deploySite(job: Job<DeployJobData>) {
 
     return { success: true, containerName, imageTag, port };
   } catch (err: any) {
-    const message = err instanceof Error ? err.message : String(err);
-    log.line(`Deployment failed: ${message}`);
+    const raw = err instanceof Error ? err.message : String(err);
+    // Known causes get one plain sentence (what went wrong, what to change) above the raw error.
+    const failure = failureText(raw, log, stage, lastPlan, null);
+    const message = failure.text;
+    if (failure.explanation) log.line(`What went wrong: ${failure.explanation.sentence}`);
+    log.line(`Deployment failed: ${raw}`);
 
     if (newContainer) await removeContainer(newContainer.id);
 
