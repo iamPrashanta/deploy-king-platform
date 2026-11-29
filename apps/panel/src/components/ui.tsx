@@ -148,6 +148,13 @@ export function Dialog({ open, onClose, title, subtitle, children, footer, width
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const titleId = React.useId();
+  // The element that opened the dialog, read before an autoFocus field inside takes focus.
+  const opener = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+  if (open !== wasOpen.current) {
+    if (open && typeof document !== "undefined") opener.current = document.activeElement as HTMLElement | null;
+    wasOpen.current = open;
+  }
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -157,7 +164,7 @@ export function Dialog({ open, onClose, title, subtitle, children, footer, width
   // Keyboard users land inside the dialog, and go back to where they were when it closes.
   useEffect(() => {
     if (!open) return;
-    const before = document.activeElement as HTMLElement | null;
+    const before = opener.current;
     const t = setTimeout(() => {
       if (panel.current && !panel.current.contains(document.activeElement)) panel.current.focus({ preventScroll: true });
     }, 0);

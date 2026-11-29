@@ -169,6 +169,7 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
 .header {
   height: var(--header-h); flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 0 20px;
   border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px);
+  position: relative; z-index: 20; /* its menus open over the page */
 }
 .crumbs { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); }
 .crumbs a:hover { color: var(--text); }
