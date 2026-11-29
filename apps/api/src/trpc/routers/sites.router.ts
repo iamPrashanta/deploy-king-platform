@@ -125,6 +125,10 @@ export const sitesRouter = router({
         // Build from a folder inside the repository (monorepos), e.g. "apps/web".
         rootDirectory: z.string().max(255).optional(),
         phpVersion: phpVersionInput.optional(),
+        // Templates that make a database first: create the app, wire its variables, then redeploy.
+        deferDeploy: z.boolean().optional(),
+        // Apps with many processes (GitLab) need more than the default 256.
+        pidsLimit: z.number().int().min(64).max(4096).optional(),
         // "Deploy anyway" when the app does not fit. Honoured for the server owner in the panel only.
         allowOverCapacity: z.boolean().optional(),
       })
@@ -179,19 +183,20 @@ export const sitesRouter = router({
           autoDeploy: input.autoDeploy,
           ...(input.memoryLimit ? { memoryLimit: input.memoryLimit } : {}),
           ...(input.cpuLimit ? { cpuLimit: input.cpuLimit } : {}),
+          ...(input.pidsLimit ? { pidsLimit: input.pidsLimit } : {}),
           branch: input.branch,
           rootDirectory,
           phpVersion: input.phpVersion ?? "auto",
           buildCommand: input.buildCommand?.trim() || null,
           startCommand: input.startCommand?.trim() || null,
           // ZIP sites wait for their upload; git sites start deploying straight away.
-          status: input.source === "zip" ? "pending" : "provisioning",
+          status: input.source === "zip" || input.deferDeploy ? "pending" : "provisioning",
         })
         .returning();
 
       if (input.env.length) await upsertEnv(newSite.id, input.env);
 
-      if (input.source !== "zip") {
+      if (input.source !== "zip" && !input.deferDeploy) {
         await enqueueDeploy(newSite.id, { trigger: "manual", createdBy: ctx.user!.sub });
       }
 
