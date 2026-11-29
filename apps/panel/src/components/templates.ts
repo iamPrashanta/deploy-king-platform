@@ -1,11 +1,14 @@
 /**
  * One-click templates. An app template is a public Docker image with the port it serves on, the folders
- * that must survive redeploys, and the variables it needs. A framework template (category "Frameworks")
+ * that must survive redeploys, and the variables it needs. A framework template (category "Starters")
  * deploys the framework's public starter repository through the normal Git flow: the project check and
  * the build planner do the rest, exactly as for the user's own repository.
  *
  * Every image, port and data folder below was checked against the image's own documentation (Nov 2026).
  */
+/** How a person shops for an app: what it is for, not how it is built. */
+export const CATEGORIES = ["Starters", "CMS and blogs", "Productivity", "Developer tools", "Automation", "Monitoring", "Media", "AI", "Analytics", "Basics"] as const;
+
 export type TemplateVar = {
   key: string;
   value?: string;
@@ -23,7 +26,8 @@ export type TemplateVar = {
 export type Template = {
   id: string;
   name: string;
-  category: "Frameworks" | "Automation" | "Monitoring" | "Developer tools" | "Productivity" | "Media" | "AI" | "Analytics" | "Basics";
+  /** Shelves of the Templates page, in the order they are shown (CATEGORIES). */
+  category: (typeof CATEGORIES)[number];
   description: string;
   /** Image apps: the image to run. */
   image?: string;
@@ -44,47 +48,47 @@ export type Template = {
 export const TEMPLATES: Template[] = [
   // ─── Frameworks: official (or hosting providers' maintained) starter repositories ───
   {
-    id: "laravel", name: "Laravel", category: "Frameworks", color: "#f9322c",
+    id: "laravel", name: "Laravel", category: "Starters", color: "#f9322c",
     description: "The official Laravel starter (13.x). PHP 8.3, Vite assets, SQLite kept on a volume, APP_KEY made for you.",
     repo: { url: "https://github.com/laravel/laravel", branch: "13.x" }, volumes: [], env: [], docs: "https://laravel.com/docs",
   },
   {
-    id: "nextjs", name: "Next.js", category: "Frameworks", color: "#111111",
+    id: "nextjs", name: "Next.js", category: "Starters", color: "#111111",
     description: "A minimal Next.js app (Render's hello-world example). Built once, then served by next start.",
     repo: { url: "https://github.com/render-examples/nextjs-hello-world", branch: "main" }, volumes: [], env: [], docs: "https://nextjs.org/docs",
   },
   {
-    id: "astro", name: "Astro", category: "Frameworks", color: "#bc52ee",
+    id: "astro", name: "Astro", category: "Starters", color: "#bc52ee",
     description: "The finished blog from Astro's official tutorial. Built to static files and served by nginx.",
     repo: { url: "https://github.com/withastro/blog-tutorial-demo", branch: "complete" }, volumes: [], env: [], docs: "https://docs.astro.build",
   },
   {
-    id: "nuxt", name: "Nuxt", category: "Frameworks", color: "#00dc82",
+    id: "nuxt", name: "Nuxt", category: "Starters", color: "#00dc82",
     description: "The official Nuxt starter (v4), run as a Node.js server.",
     repo: { url: "https://github.com/nuxt/starter", branch: "v4" }, volumes: [], env: [], docs: "https://nuxt.com/docs",
   },
   {
-    id: "sveltekit", name: "SvelteKit", category: "Frameworks", color: "#ff3e00",
+    id: "sveltekit", name: "SvelteKit", category: "Starters", color: "#ff3e00",
     description: "A SvelteKit app with the Node.js adapter (Render's example).",
     repo: { url: "https://github.com/render-examples/sveltekit", branch: "main" }, volumes: [], env: [], docs: "https://svelte.dev/docs/kit",
   },
   {
-    id: "react-router", name: "React Router", category: "Frameworks", color: "#f44250",
+    id: "react-router", name: "React Router", category: "Starters", color: "#f44250",
     description: "The official React Router framework template (the successor of Remix), built with its own Dockerfile.",
     repo: { url: "https://github.com/remix-run/react-router-templates", branch: "main", rootDirectory: "default" }, port: 3000, volumes: [], env: [], docs: "https://reactrouter.com",
   },
   {
-    id: "express", name: "Express", category: "Frameworks", color: "#353535",
+    id: "express", name: "Express", category: "Starters", color: "#353535",
     description: "A small Express server (Render's hello-world example).",
     repo: { url: "https://github.com/render-examples/express-hello-world", branch: "main" }, volumes: [], env: [], docs: "https://expressjs.com",
   },
   {
-    id: "nestjs", name: "NestJS", category: "Frameworks", color: "#e0234e",
+    id: "nestjs", name: "NestJS", category: "Starters", color: "#e0234e",
     description: "The official NestJS TypeScript starter.",
     repo: { url: "https://github.com/nestjs/typescript-starter", branch: "master" }, volumes: [], env: [], docs: "https://docs.nestjs.com",
   },
   {
-    id: "django", name: "Django", category: "Frameworks", color: "#0c4b33",
+    id: "django", name: "Django", category: "Starters", color: "#0c4b33",
     description: "A Django app with WhiteNoise and gunicorn (Render's example), on SQLite kept on a volume.",
     repo: { url: "https://github.com/render-examples/django", branch: "main" },
     volumes: [{ name: "data", mountPath: "/data" }],
@@ -97,22 +101,22 @@ export const TEMPLATES: Template[] = [
     docs: "https://docs.djangoproject.com",
   },
   {
-    id: "fastapi", name: "FastAPI", category: "Frameworks", color: "#009688",
+    id: "fastapi", name: "FastAPI", category: "Starters", color: "#009688",
     description: "A FastAPI app served by uvicorn (Render's example).",
     repo: { url: "https://github.com/render-examples/fastapi", branch: "main" }, volumes: [], env: [], docs: "https://fastapi.tiangolo.com",
   },
   {
-    id: "flask", name: "Flask", category: "Frameworks", color: "#3b8ea5",
+    id: "flask", name: "Flask", category: "Starters", color: "#3b8ea5",
     description: "Hello world in Flask, served by gunicorn (Render's example).",
     repo: { url: "https://github.com/render-examples/flask-hello-world", branch: "main" }, volumes: [], env: [], docs: "https://flask.palletsprojects.com",
   },
   {
-    id: "symfony", name: "Symfony", category: "Frameworks", color: "#000000",
+    id: "symfony", name: "Symfony", category: "Starters", color: "#000000",
     description: "The official Symfony demo blog, on PHP with SQLite.",
     repo: { url: "https://github.com/symfony/demo", branch: "main" }, volumes: [], env: [], docs: "https://symfony.com/doc",
   },
   {
-    id: "spring-boot", name: "Spring Boot", category: "Frameworks", color: "#6db33f",
+    id: "spring-boot", name: "Spring Boot", category: "Starters", color: "#6db33f",
     description: "The official Spring Boot guide app (Java 17, Maven).", memoryMb: 1024,
     repo: { url: "https://github.com/spring-guides/gs-spring-boot", branch: "main", rootDirectory: "complete" }, volumes: [], env: [], docs: "https://spring.io/guides/gs/spring-boot",
   },

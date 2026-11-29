@@ -9,7 +9,7 @@ import { trpc } from "@/utils/trpc";
 import { useCrumbs } from "@/components/shell/Shell";
 import { Dialog, PageHeader, Spinner, Tile, cx, errMsg } from "@/components/ui";
 import { EnvEditor, generateSecret, type EnvRow } from "@/components/EnvEditor";
-import { TEMPLATES, type Template } from "@/components/templates";
+import { CATEGORIES, TEMPLATES, type Template } from "@/components/templates";
 import { appUrl } from "@/components/apps";
 
 export default function TemplatesPage() {
@@ -26,9 +26,12 @@ export default function TemplatesPage() {
   const fit = useFit(open?.memoryMb ?? 512, { enabled: !!open });
   const sites = trpc.sites.list.useQuery(undefined, { staleTime: 15_000 });
 
-  const cats = ["All", ...Array.from(new Set(TEMPLATES.map((t) => t.category)))];
+  const cats = ["All", ...CATEGORIES.filter((c) => TEMPLATES.some((t) => t.category === c))];
   const shown = useMemo(
-    () => TEMPLATES.filter((t) => (cat === "All" || t.category === cat) && (!q || `${t.name} ${t.description}`.toLowerCase().includes(q.toLowerCase()))),
+    () =>
+      TEMPLATES.filter((t) => (cat === "All" || t.category === cat) && (!q || `${t.name} ${t.description}`.toLowerCase().includes(q.toLowerCase()))).sort(
+        (a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category)
+      ),
     [q, cat]
   );
   const baseDomain = info.data?.baseDomain ?? "localhost";
