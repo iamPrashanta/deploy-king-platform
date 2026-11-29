@@ -19,6 +19,8 @@ export type TemplateVar = {
   appUrl?: boolean;
   /** The app's host name without https:// (for settings such as ALLOWED_HOSTS). */
   appHost?: boolean;
+  /** A value built around the app's address: "{url}" is replaced by it (GitLab's settings line). */
+  format?: string;
   /** Also give the variable to the build (framework templates only). */
   buildTime?: boolean;
   required?: boolean;
@@ -33,6 +35,18 @@ export type Template = {
   image?: string;
   /** Framework starters: the public repository to deploy (Root directory for repositories with several starters). */
   repo?: { url: string; branch: string; rootDirectory?: string; buildAs?: string };
+  /**
+   * A PostgreSQL database made for the app through the Databases path (database.create), so it shows on the
+   * Databases page like any other. `env` says which app variable gets which part of the connection.
+   * `showOnce`: the app's web installer asks for these values, so the panel shows them once after the deploy.
+   */
+  database?: { env: Record<string, "host" | "hostport" | "port" | "name" | "user" | "password" | "url">; showOnce?: boolean };
+  /** What the app needs that Deploy King cannot make for it, in one sentence (shown before deploying). */
+  needs?: string;
+  /** What to do once it is live, in one or two sentences. */
+  afterDeploy?: string;
+  /** Process limit when the default (256) is too small. */
+  pidsLimit?: number;
   /** Port the app serves on. For a repository, only when the check could not find it by itself. */
   port?: number;
   color: string;
@@ -122,6 +136,78 @@ export const TEMPLATES: Template[] = [
   },
 
   // ─── Apps ──────────────────────────────────────────────────────────────────
+  // ─── CMS and blogs ─────────────────────────────────────────────────────────
+  {
+    id: "wordpress", name: "WordPress", category: "CMS and blogs", color: "#21759b",
+    description: "The most used website and blog software, from the official image.",
+    image: "wordpress:latest", port: 80,
+    volumes: [{ name: "html", mountPath: "/var/www/html" }],
+    env: [
+      { key: "WORDPRESS_DB_HOST", required: true, label: "Your MySQL server, e.g. mysql.example.com:3306" },
+      { key: "WORDPRESS_DB_USER", required: true, label: "Database user" },
+      { key: "WORDPRESS_DB_PASSWORD", required: true, label: "Database password" },
+      { key: "WORDPRESS_DB_NAME", value: "wordpress", label: "The database must already exist" },
+    ],
+    needs: "WordPress needs a MySQL server. Deploy King cannot make MySQL databases yet, so enter one you already have.",
+    docs: "https://hub.docker.com/_/wordpress",
+  },
+  {
+    id: "wordpress-multisite", name: "WordPress Multisite", category: "CMS and blogs", color: "#1e5a7a",
+    description: "One WordPress that runs a network of sites, from the official image.",
+    image: "wordpress:latest", port: 80,
+    volumes: [{ name: "html", mountPath: "/var/www/html" }],
+    env: [
+      { key: "WORDPRESS_DB_HOST", required: true, label: "Your MySQL server, e.g. mysql.example.com:3306" },
+      { key: "WORDPRESS_DB_USER", required: true, label: "Database user" },
+      { key: "WORDPRESS_DB_PASSWORD", required: true, label: "Database password" },
+      { key: "WORDPRESS_DB_NAME", value: "wordpress", label: "The database must already exist" },
+      { key: "WORDPRESS_CONFIG_EXTRA", value: "define('WP_ALLOW_MULTISITE', true);", label: "Turns on the Network Setup screen" },
+    ],
+    needs: "WordPress needs a MySQL server. Deploy King cannot make MySQL databases yet, so enter one you already have.",
+    afterDeploy: "Finish the install, then open Tools, Network Setup. Sub-directories (example.com/site2) work with this one address. Sub-domains (site2.example.com) need a wildcard domain that points at this server.",
+    docs: "https://developer.wordpress.org/advanced-administration/multisite/create-network/",
+  },
+  {
+    id: "ghost", name: "Ghost", category: "CMS and blogs", color: "#15171a",
+    description: "Publishing platform for blogs and newsletters, from the official image.",
+    image: "ghost:latest", port: 2368,
+    volumes: [{ name: "content", mountPath: "/var/lib/ghost/content" }],
+    env: [
+      { key: "url", appUrl: true, label: "The blog's address" },
+      { key: "database__client", value: "mysql" },
+      { key: "database__connection__host", required: true, label: "Your MySQL 8 server" },
+      { key: "database__connection__user", required: true, label: "Database user" },
+      { key: "database__connection__password", required: true, label: "Database password" },
+      { key: "database__connection__database", value: "ghost" },
+    ],
+    needs: "Ghost needs a MySQL 8 server in production. Deploy King cannot make MySQL databases yet, so enter one you already have.",
+    docs: "https://hub.docker.com/_/ghost",
+  },
+  {
+    id: "joomla", name: "Joomla", category: "CMS and blogs", color: "#5091cd",
+    description: "Content management system for websites and portals, on PostgreSQL made for it.",
+    image: "joomla:latest", port: 80,
+    volumes: [{ name: "html", mountPath: "/var/www/html" }],
+    env: [{ key: "JOOMLA_DB_TYPE", value: "pgsql" }],
+    database: { env: { JOOMLA_DB_HOST: "hostport", JOOMLA_DB_USER: "user", JOOMLA_DB_PASSWORD: "password", JOOMLA_DB_NAME: "name" }, showOnce: true },
+    afterDeploy: "Open the app and follow the installer. Choose PostgreSQL and enter the database details shown after the deploy.",
+    docs: "https://hub.docker.com/_/joomla",
+  },
+  {
+    id: "drupal", name: "Drupal", category: "CMS and blogs", color: "#0678be",
+    description: "Content management system for larger websites. Uses SQLite, kept on a volume.",
+    image: "drupal:latest", port: 80,
+    volumes: [
+      { name: "sites", mountPath: "/var/www/html/sites" },
+      { name: "modules", mountPath: "/var/www/html/modules" },
+      { name: "profiles", mountPath: "/var/www/html/profiles" },
+      { name: "themes", mountPath: "/var/www/html/themes" },
+    ],
+    env: [],
+    afterDeploy: "Open the app and follow the installer. Choose SQLite as the database: its file stays in the sites volume.",
+    docs: "https://hub.docker.com/_/drupal",
+  },
+
   {
     id: "n8n", name: "n8n", category: "Automation", color: "#ea4b71",
     description: "Workflow automation with 400+ integrations and a visual editor.",
@@ -141,6 +227,30 @@ export const TEMPLATES: Template[] = [
     description: "Self-hosted uptime monitoring with status pages and alerts.",
     image: "louislam/uptime-kuma:1", port: 3001,
     volumes: [{ name: "data", mountPath: "/app/data" }], env: [], docs: "https://github.com/louislam/uptime-kuma",
+  },
+  {
+    id: "redmine", name: "Redmine", category: "Developer tools", color: "#b32024",
+    description: "Project management and issue tracking, on PostgreSQL made for it.",
+    image: "redmine:latest", port: 3000,
+    volumes: [{ name: "files", mountPath: "/usr/src/redmine/files" }],
+    env: [{ key: "SECRET_KEY_BASE", secret: "hex", label: "Signs sessions" }],
+    database: { env: { REDMINE_DB_POSTGRES: "host", REDMINE_DB_PORT: "port", REDMINE_DB_USERNAME: "user", REDMINE_DB_PASSWORD: "password", REDMINE_DB_DATABASE: "name" } },
+    docs: "https://hub.docker.com/_/redmine",
+  },
+  {
+    id: "gitlab", name: "GitLab CE", category: "Developer tools", color: "#fc6d26",
+    description: "Git hosting with CI/CD, issues and a registry. Heavy: needs about 4 GB of memory for itself.",
+    image: "gitlab/gitlab-ce:latest", port: 80, memoryMb: 4096, pidsLimit: 4096,
+    volumes: [{ name: "config", mountPath: "/etc/gitlab" }, { name: "logs", mountPath: "/var/log/gitlab" }, { name: "data", mountPath: "/var/opt/gitlab" }],
+    env: [
+      {
+        key: "GITLAB_OMNIBUS_CONFIG",
+        format: "external_url '{url}'; gitlab_rails['nginx']['listen_port'] = 80; gitlab_rails['nginx']['listen_https'] = false; letsencrypt['enable'] = false",
+        label: "Behind Deploy King's proxy, GitLab serves plain HTTP inside",
+      },
+    ],
+    afterDeploy: "The first start takes several minutes. Sign in as root: the first password is in initial_root_password in the config volume (deleted after 24 hours). Git works over HTTPS; SSH on port 22 is not routed.",
+    docs: "https://docs.gitlab.com/install/docker/",
   },
   {
     id: "gitea", name: "Gitea", category: "Developer tools", color: "#609926",
