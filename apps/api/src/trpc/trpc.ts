@@ -57,6 +57,8 @@ const t = initTRPC.context<Context>().create();
 export const router = t.router;
 export const publicProcedure = t.procedure;
 
+const FIRST_PASSWORD_PATHS = new Set(["auth.changePassword", "auth.firstPassword", "auth.keepFirstPassword"]);
+
 export const protectedProcedure = t.procedure.use(async ({ ctx, next, path }) => {
   if (!ctx.user) {
     throw new TRPCError({ code: "UNAUTHORIZED" });
@@ -97,7 +99,8 @@ export const protectedProcedure = t.procedure.use(async ({ ctx, next, path }) =>
     ctx.user.role = sessionWithUser.role;
 
     // 2. Mandatory Password Rotation Enforcement (Real-time DB check)
-    if (sessionWithUser.mustChangePassword && path !== "auth.changePassword") {
+    // What the first-password screen itself needs is open while the change is owed.
+    if (sessionWithUser.mustChangePassword && !FIRST_PASSWORD_PATHS.has(path)) {
       throw new TRPCError({ 
         code: "FORBIDDEN", 
         message: "PASSWORD_ROTATION_REQUIRED" 

@@ -112,6 +112,45 @@ async function main() {
   await db.update(sessions).set({ lastActivityAt: new Date(Date.now() - 31 * 60_000) }).where(eq(sessions.userId, dev.id));
   pass((await fetch(`${base}/api/auth/me`, { headers: { authorization: `Bearer ${D2.token}` } })).status === 401, "a session idle for 30 minutes is over on the REST routes too");
 
+  // ── The first password: "Change later", the banner, the reset command ──────
+  const FIRST = "Abcdefgh12345678XYZ"; // shaped like the installer's: 16+ random letters and digits
+  process.env.INITIAL_ADMIN_PASSWORD = FIRST;
+  const { auditLogs } = await import("@dbbkp/db");
+  const firstAdmin = await mk("firstadmin", "admin", "admin", { passwordHash: await bcrypt.hash(FIRST, 4), mustChangePassword: true });
+  const F = await session(firstAdmin);
+  const fp: any = await F.caller.auth.firstPassword();
+  pass(fp.mustChange && fp.canChangeLater, "with the installer's first password, the forced change offers \"Change later\"");
+  pass((await code(F.caller.sites.list())) === "FORBIDDEN", "until then nothing else opens");
+  pass((await code(F.caller.auth.keepFirstPassword())) === "OK", "Change later lets the admin in");
+  pass((await code(F.caller.sites.list())) === "OK", "and the panel works");
+  pass(((await F.caller.auth.me()) as any).usingFirstPassword === true, "the banner state says: still the first password");
+  await new Promise((r) => setTimeout(r, 300));
+  const kept = (await db.select().from(auditLogs)).filter((a: any) => a.action === "first_password_kept" && a.actorId === firstAdmin.id);
+  pass(kept.length === 1, "the skip is in the audit log");
+  pass((await code(F.caller.auth.changePassword({ newPassword: "My-Own-Passw0rd-42" }))) === "BAD_REQUEST", "a later change asks for the current (first) password");
+  pass((await code(F.caller.auth.changePassword({ newPassword: "My-Own-Passw0rd-42", currentPassword: FIRST }))) === "OK", "and with it, the password is changed");
+  pass(((await F.caller.auth.me()) as any).usingFirstPassword === false && (await code(F.caller.sites.list())) === "OK", "the banner goes away, and this session stays signed in");
+
+  const chose = await mk("chose", "admin", "admin", { passwordHash: await bcrypt.hash("short-but-mine", 4), mustChangePassword: true });
+  const C = await session(chose);
+  pass(((await C.caller.auth.firstPassword()) as any).canChangeLater === false && (await code(C.caller.auth.keepFirstPassword())) === "FORBIDDEN", "a password a person chose never offers Change later");
+  const { resetAdminPassword, ResetError } = await import("@dbbkp/db");
+  pass((await resetAdminPassword(db, "short", "firstadmin").then(() => "OK", (e: any) => (e instanceof ResetError ? "refused" : e.message))) === "refused" && (await bcrypt.compare("My-Own-Passw0rd-42", (await db.select().from(users).where(eq(users.id, firstAdmin.id)))[0].passwordHash)), "the reset command refuses a short password and changes nothing");
+  const r = await resetAdminPassword(db, "Reset-From-Shell-77", "firstadmin");
+  const after = (await db.select().from(users).where(eq(users.id, firstAdmin.id)))[0];
+  pass(r.username === "firstadmin" && r.sessionsEnded >= 1 && (await bcrypt.compare("Reset-From-Shell-77", after.passwordHash)), "the reset command sets the password and signs the admin out everywhere");
+  pass((await db.select().from(auditLogs)).some((a: any) => a.action === "admin_password_reset" && a.targetId === firstAdmin.id), "and writes a proper audit row (the old one failed on a missing column)");
+  const F2 = await session(after);
+  pass(((await F2.caller.auth.firstPassword()) as any).mustChange === true && ((await F2.caller.auth.firstPassword()) as any).canChangeLater === false && (await code(F2.caller.sites.list())) === "FORBIDDEN", "after a reset the change is forced again, with no Change later");
+  // the command itself, as documented (run from the API folder, like docker exec dbbkp-api does)
+  const { spawnSync } = await import("node:child_process");
+  const cli = (args: string[]) => spawnSync("npx", ["tsx", path.join(root, "../../packages/db/src/reset-admin.ts"), ...args], { cwd: root, env: process.env, encoding: "utf8", timeout: 60_000 });
+  const okRun = cli(["Typed-In-The-Shell-99", "firstadmin"]);
+  pass(okRun.status === 0 && /is reset/.test(okRun.stdout) && !(okRun.stdout + okRun.stderr).includes("Typed-In-The-Shell-99"), "the reset command works as documented and does not print the password back", (okRun.stdout + okRun.stderr).trim().split("\n").pop());
+  const badRun = cli(["short"]);
+  pass(badRun.status === 1 && /Nothing was changed/.test(badRun.stderr), "and exits with 1 when it changed nothing", badRun.stderr.trim().split("\n").pop());
+  pass((await resetAdminPassword(db, "Another-Long-Passw0rd", "nobody-here").then(() => "OK", (e: any) => (e instanceof ResetError ? "refused" : e.message))) === "refused", "an unknown admin name changes nothing");
+
   server.close();
   fs.rmSync(process.env.SITES_ROOT!, { recursive: true, force: true });
   fs.rmSync(secretFile, { force: true });
