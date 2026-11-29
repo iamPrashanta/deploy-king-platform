@@ -36,7 +36,8 @@ async function main() {
   };
 
   // 1. public procedures
-  const PUBLIC_OK = ["auth.login", "auth.loginCode", "auth.setupStart", "auth.setupConfirm", "team.invitation", "team.accept", "team.requestAccess"];
+  // auth.logout ends only the session of the token it is called with.
+  const PUBLIC_OK = ["auth.logout", "auth.login", "auth.loginCode", "auth.setupStart", "auth.setupConfirm", "team.invitation", "team.accept", "team.requestAccess"];
   const publics = procs.filter(([, p]) => kindOf(p) === "public").map(([n]) => n);
   pass(publics.every((n) => PUBLIC_OK.includes(n)), `only the reviewed procedures need no sign-in (${publics.length}: ${publics.join(", ")})`, publics.filter((n) => !PUBLIC_OK.includes(n)).join(", ") ? `NEW PUBLIC: ${publics.filter((n) => !PUBLIC_OK.includes(n)).join(", ")}. Review it, then add it to PUBLIC_OK here` : "");
   pass(PUBLIC_OK.every((n) => publics.includes(n)), "and every one of them still exists and is still public");

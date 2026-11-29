@@ -151,6 +151,12 @@ async function main() {
   pass(badRun.status === 1 && /Nothing was changed/.test(badRun.stderr), "and exits with 1 when it changed nothing", badRun.stderr.trim().split("\n").pop());
   pass((await resetAdminPassword(db, "Another-Long-Passw0rd", "nobody-here").then(() => "OK", (e: any) => (e instanceof ResetError ? "refused" : e.message))) === "refused", "an unknown admin name changes nothing");
 
+  // ── Signing out ends the session on the server
+  const L = await session(dev);
+  const anonWith = (tok: string) => { const p: any = jwt.decode(tok); return appRouter.createCaller({ user: { sub: p.sub, sid: p.sid, username: p.username, role: p.role, mustChangePassword: false }, ip: "10.0.0.1" }); };
+  pass((await code(anonWith(L.token).sites.list())) === "OK" && (await code(anonWith(L.token).auth.logout())) === "OK", "signing out answers");
+  pass((await code(anonWith(L.token).sites.list())) === "UNAUTHORIZED", "and the same token no longer works anywhere");
+
   server.close();
   fs.rmSync(process.env.SITES_ROOT!, { recursive: true, force: true });
   fs.rmSync(secretFile, { force: true });

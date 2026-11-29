@@ -85,6 +85,16 @@ export const authRouter = router({
       return { recoveryCodes, ...(await issueSession(user, { ip: ctx.ip, userAgent: ctx.userAgent, method: "2-step" })) };
     }),
 
+  /**
+   * Sign out: the server-side session ends, so the token stops working everywhere at once. Before, the
+   * panel only forgot the token, and a copy of it kept working until it was idle for 30 minutes. Public
+   * on purpose: it only ends the session of the (signature-checked) token it is called with.
+   */
+  logout: publicProcedure.mutation(async ({ ctx }) => {
+    if (ctx.user?.sid && !ctx.apiToken) await db.delete(sessions).where(and(eq(sessions.id, ctx.user.sid), eq(sessions.userId, ctx.user.sub)));
+    return { success: true };
+  }),
+
   // Get current user (Verifies session via tRPC middleware)
   me: protectedProcedure.query(async ({ ctx }) => {
     const [user] = await db.select({

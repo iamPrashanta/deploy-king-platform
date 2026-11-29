@@ -48,6 +48,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const handleLogout = () => {
+    // End the session on the server too, not only in this browser (hardening).
+    const token = localStorage.getItem("token");
+    if (token) fetch("/trpc/auth.logout", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}" }).catch(() => {});
     localStorage.removeItem("token");
     setUser(null);
     if (pathname !== "/login" && !isOpenPath(pathname)) {
