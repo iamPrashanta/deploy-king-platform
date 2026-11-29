@@ -2,7 +2,7 @@
 
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Bell, CheckCircle2, Globe, ExternalLink, Github, KeyRound, Mail, Monitor, RefreshCw, Server, Smartphone, Trash2, Webhook, Wrench, XCircle, AlertTriangle } from "lucide-react";
+import { Bell, ShieldCheck, CheckCircle2, Globe, ExternalLink, Github, KeyRound, Mail, Monitor, RefreshCw, Server, Smartphone, Trash2, Webhook, Wrench, XCircle, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/utils/trpc";
 import { useCrumbs } from "@/components/shell/Shell";
@@ -13,8 +13,9 @@ import { CapacitySettings } from "@/components/FitCheck";
 import { CleanupCard, UsageTable } from "@/components/Cleanup";
 import { AlertSettings, EmailSettings, GitHubAppCard, SignInSettings } from "@/components/SettingsSecurity";
 import { DomainSettings } from "@/components/DomainSettings";
+import { ControlServerSettings } from "@/components/ControlServer";
 
-type Tab = "general" | "signin" | "server" | "github" | "webhooks" | "email" | "alerts" | "domains";
+type Tab = "general" | "signin" | "server" | "github" | "webhooks" | "email" | "alerts" | "domains" | "control";
 
 function General() {
   const { choice, resolved } = useTheme();
@@ -242,7 +243,7 @@ function SettingsInner() {
     ["server", "Server", <Server key="s" size={14} />],
     ["github", "GitHub", <Github key="g" size={14} />],
     ["webhooks", "Webhooks", <Webhook key="w" size={14} />],
-    ...(admin ? ([["email", "Email", <Mail key="e" size={14} />], ["alerts", "Alerts", <Bell key="a" size={14} />], ["domains", "Domains", <Globe key="d" size={14} />]] as Array<[Tab, string, React.ReactNode]>) : []),
+    ...(admin ? ([["email", "Email", <Mail key="e" size={14} />], ["alerts", "Alerts", <Bell key="a" size={14} />], ["domains", "Domains", <Globe key="d" size={14} />], ["control", "Control server", <ShieldCheck key="c" size={14} />]] as Array<[Tab, string, React.ReactNode]>) : []),
   ];
   return (
     <div className="page" style={{ maxWidth: 960 }}>
@@ -260,6 +261,7 @@ function SettingsInner() {
       {tab === "email" && <EmailSettings />}
       {tab === "alerts" && <AlertSettings onGoEmail={() => go("email")} />}
       {tab === "domains" && <DomainSettings />}
+      {tab === "control" && <ControlServerSettings />}
     </div>
   );
 }
