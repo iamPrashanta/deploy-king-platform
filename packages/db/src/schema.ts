@@ -1243,6 +1243,58 @@ export const backupRestores = pgTable("backup_restores", {
   finishedAt: timestamp("finished_at"),
 });
 
+// ─── APP DOMAINS ──────────────────────────────────────────────────────────────
+// The hostnames of an app beside its built-in address (sites.domain, <name>.<base domain>, which always
+// keeps working). One app, many hostnames; a hostname belongs to one app on this install.
+export type SiteDomainRole = "primary" | "alias" | "redirect";
+/** What the last DNS look-up said. pending = not looked up yet. */
+export type SiteDomainDnsState = "pending" | "ok" | "proxied" | "missing" | "wrong" | "error";
+/** off = this server has HTTPS switched off; cloudflare = Cloudflare serves the visitor's certificate. */
+export type SiteDomainCertState = "off" | "pending" | "issuing" | "issued" | "cloudflare" | "problem";
+export type SiteDomainDnsDetail = {
+  /** One sentence for the panel. */
+  message: string;
+  /** The addresses the name resolved to. */
+  found: string[];
+  cname?: string | null;
+};
+
+export const siteDomains = pgTable("site_domains", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  siteId: uuid("site_id").notNull().references(() => sites.id, { onDelete: "cascade" }),
+  // Lower case, ASCII. An international name is stored in its xn-- form.
+  hostname: varchar("hostname", { length: 253 }).notNull().unique(),
+  // primary: the app's main address. alias: also serves the app. redirect: sends visitors to the primary.
+  role: varchar("role", { length: 12 }).$type<SiteDomainRole>().notNull().default("alias"),
+  dnsState: varchar("dns_state", { length: 12 }).$type<SiteDomainDnsState>().notNull().default("pending"),
+  dnsDetail: jsonb("dns_detail").$type<SiteDomainDnsDetail | null>(),
+  certState: varchar("cert_state", { length: 12 }).$type<SiteDomainCertState>().notNull().default("pending"),
+  certExpiresAt: timestamp("cert_expires_at"),
+  // The proxy routes this hostname. Switched on only after DNS was seen pointing here, so that
+  // Let's Encrypt is never asked for a name that cannot pass its check.
+  routed: boolean("routed").notNull().default(false),
+  dnsOkAt: timestamp("dns_ok_at"),
+  lastCheckedAt: timestamp("last_checked_at"),
+  lastError: text("last_error"),
+  // Re-check schedule: the next time, and how many checks since the state last changed (the delay grows with it).
+  nextCheckAt: timestamp("next_check_at"),
+  checkAttempts: integer("check_attempts").notNull().default(0),
+  // A DNS record in Cloudflare that Deploy King manages for this hostname. Only a record it created
+  // itself (cf_created) is ever deleted.
+  cfZoneId: varchar("cf_zone_id", { length: 64 }),
+  cfRecordId: varchar("cf_record_id", { length: 64 }),
+  cfCreated: boolean("cf_created").notNull().default(false),
+  cfProxied: boolean("cf_proxied").notNull().default(false),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => ({
+  bySite: index("site_domains_site_idx").on(t.siteId),
+  byNextCheck: index("site_domains_next_check_idx").on(t.nextCheckAt),
+}));
+
+export type SiteDomain = typeof siteDomains.$inferSelect;
+
 export type DbInstance = typeof dbInstances.$inferSelect;
 export type DbConnection = typeof dbConnections.$inferSelect;
 export type BackupDestination = typeof backupDestinations.$inferSelect;
