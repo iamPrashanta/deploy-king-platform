@@ -196,9 +196,9 @@ export const sitesRouter = router({
       // Auto-provision DNS if Cloudflare is enabled
       if (cloudflare.isEnabled()) {
         try {
-          const serverIp = process.env.SERVER_IP || "127.0.0.1";
-          const records = await cloudflare.listRecords();
-          if (!records.find((r) => r.name === domain)) {
+          const serverIp = process.env.DBBKP_PUBLIC_IP || process.env.SERVER_IP || "127.0.0.1";
+          const records = await cloudflare.listRecords(domain);
+          if (!records.length) {
             await cloudflare.createRecord("A", domain, serverIp, true);
             console.log(`[Sites:Create] DNS record created for ${domain}`);
           }

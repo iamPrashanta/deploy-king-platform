@@ -1,29 +1,24 @@
-import { env } from "process";
+import { RECORD_COMMENT, createCloudflare, type CloudflareRecord } from "@dbbkp/domains";
 
-const CF_API_BASE = "https://api.cloudflare.com/client/v4";
+/**
+ * The older Cloudflare setting: one token and one zone from the environment (CLOUDFLARE_API_TOKEN,
+ * CLOUDFLARE_ZONE_ID), used for an app's built-in address when it is created and deleted. Kept working
+ * as it was; the calls now go through the one Cloudflare client (@dbbkp/domains), with time limits and
+ * readable errors. Custom domains and the token saved in Settings › Domains do not use this file.
+ */
 
-export interface DnsRecord {
-  id: string;
-  type: string;
-  name: string;
-  content: string;
-  proxied: boolean;
-  ttl: number;
-}
+export type DnsRecord = CloudflareRecord;
 
-function getHeaders() {
+function client() {
   const token = process.env.CLOUDFLARE_API_TOKEN;
   if (!token) throw new Error("CLOUDFLARE_API_TOKEN is not configured");
-  return {
-    "Authorization": `Bearer ${token}`,
-    "Content-Type": "application/json",
-  };
+  return createCloudflare(token.trim());
 }
 
-function getZoneId() {
-  const zoneId = process.env.CLOUDFLARE_ZONE_ID;
-  if (!zoneId) throw new Error("CLOUDFLARE_ZONE_ID is not configured");
-  return zoneId;
+function zoneId() {
+  const zone = process.env.CLOUDFLARE_ZONE_ID;
+  if (!zone) throw new Error("CLOUDFLARE_ZONE_ID is not configured");
+  return zone.trim();
 }
 
 export const cloudflare = {
@@ -31,52 +26,21 @@ export const cloudflare = {
     return !!process.env.CLOUDFLARE_API_TOKEN && !!process.env.CLOUDFLARE_ZONE_ID;
   },
 
-  async listRecords(): Promise<DnsRecord[]> {
+  /** The A, AAAA and CNAME records of one name. */
+  async listRecords(name: string): Promise<DnsRecord[]> {
     if (!this.isEnabled()) return [];
-    
-    const response = await fetch(`${CF_API_BASE}/zones/${getZoneId()}/dns_records`, {
-      headers: getHeaders(),
-    });
-    
-    const data = await response.json();
-    if (!data.success) throw new Error(`Cloudflare API error: ${JSON.stringify(data.errors)}`);
-    return data.result;
+    return client().recordsFor(zoneId(), name);
   },
 
-  async createRecord(type: "A" | "CNAME" | "TXT", name: string, content: string, proxied = false): Promise<DnsRecord> {
-    const response = await fetch(`${CF_API_BASE}/zones/${getZoneId()}/dns_records`, {
-      method: "POST",
-      headers: getHeaders(),
-      body: JSON.stringify({
-        type,
-        name,
-        content,
-        ttl: 1, // Automatic
-        proxied,
-        comment: "Created by DBBKP Platform",
-      }),
-    });
-
-    const data = await response.json();
-    if (!data.success) throw new Error(`Cloudflare API error: ${JSON.stringify(data.errors)}`);
-    return data.result;
+  async createRecord(type: "A" | "AAAA" | "CNAME", name: string, content: string, proxied = false): Promise<DnsRecord> {
+    return client().createRecord(zoneId(), { type, name, content, proxied });
   },
 
-  async deleteRecord(recordId: string): Promise<boolean> {
-    const response = await fetch(`${CF_API_BASE}/zones/${getZoneId()}/dns_records/${recordId}`, {
-      method: "DELETE",
-      headers: getHeaders(),
-    });
-
-    const data = await response.json();
-    return data.success;
-  },
-
+  /** Deletes the name's records that Deploy King made (by their comment), never one made by hand. */
   async deleteRecordByName(name: string): Promise<void> {
-    const records = await this.listRecords();
-    const record = records.find(r => r.name === name);
-    if (record) {
-      await this.deleteRecord(record.id);
+    const c = client();
+    for (const r of await c.recordsFor(zoneId(), name)) {
+      if (r.comment === RECORD_COMMENT || r.comment === "Created by DBBKP Platform") await c.deleteRecord(zoneId(), r.id, name);
     }
-  }
+  },
 };
