@@ -71,6 +71,13 @@
       "when": 1795802401389,
       "tag": "0009_flippant_mimic",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1795929206251,
+      "tag": "0010_wealthy_purifiers",
+      "breakpoints": true
     }
   ]
 }
