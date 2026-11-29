@@ -17,6 +17,10 @@ import { DomainsTab } from "@/components/AppDomains";
 
 type Tab = "deployments" | "logs" | "variables" | "domains" | "workers" | "jobs" | "settings";
 
+/** What started a deploy, in words. */
+const TRIGGER: Record<string, string> = { manual: "Manual", webhook: "Git push", rollback: "Rollback", reconcile: "Automatic restart", preview: "Preview" };
+const triggerText = (t: string | null | undefined) => (t ? TRIGGER[t] ?? t : "");
+
 // ── Build log ────────────────────────────────────────────────────────────────
 function LogView({ text, follow }: { text: string; follow: boolean }) {
   const ref = useRef<HTMLPreElement>(null);
@@ -25,7 +29,7 @@ function LogView({ text, follow }: { text: string; follow: boolean }) {
   }, [text, follow]);
   const lines = useMemo(() => (text || "").split("\n").slice(-4000), [text]);
   return (
-    <pre className="log" ref={ref} style={{ maxHeight: 560 }}>
+    <pre className="log" ref={ref} style={{ maxHeight: 560 }} aria-live={follow ? "polite" : undefined}>
       {lines.map((l, i) => {
         const m = l.match(/^\[(\d{4}-\d\d-\d\dT[\d:.]+Z)\] (.*)$/);
         const msg = m ? m[2] : l;
@@ -37,6 +41,7 @@ function LogView({ text, follow }: { text: string; follow: boolean }) {
           </div>
         );
       })}
+      {follow && <span className="log-cursor" aria-hidden />}
     </pre>
   );
 }
@@ -144,11 +149,11 @@ function Deployments({ site, selectedId, onSelect }: { site: any; selectedId: st
 
   const d = dep.data as any;
   return (
-    <div className="grid" style={{ gridTemplateColumns: "minmax(0, 330px) minmax(0, 1fr)", gap: 16, alignItems: "start" }}>
+    <div className="grid deploy-split">
       <div className="card" style={{ overflow: "hidden" }}>
-        <div className="list" style={{ maxHeight: 640, overflowY: "auto" }}>
+        <div className="list deploy-list">
           {list.data.map((x: any) => (
-            <button key={x.id} onClick={() => onSelect(x.id)} style={{ display: "block", width: "100%", textAlign: "left", padding: "11px 14px", background: x.id === current ? "var(--active)" : undefined }}>
+            <button key={x.id} onClick={() => onSelect(x.id)} className={cx("deploy-item", x.id === current && "on")} aria-current={x.id === current ? "true" : undefined}>
               <div className="row">
                 <StatusBadge status={x.status} />
                 {x.id === activeId && <span className="badge square ok tiny" style={{ height: 18 }}>Live</span>}
@@ -158,7 +163,7 @@ function Deployments({ site, selectedId, onSelect }: { site: any; selectedId: st
                 {x.commitSha && <span className="mono faint" style={{ marginRight: 6 }}>{x.commitSha.slice(0, 7)}</span>}
                 {x.commitMessage || (x.trigger === "rollback" ? "Rollback" : "Deploy")}
               </div>
-              <div className="faint tiny" style={{ marginTop: 2 }}>{x.trigger}{x.durationMs ? ` · ${duration(x.durationMs)}` : ""}{x.runtime ? ` · ${RUNTIME[x.runtime] ?? x.runtime}` : ""}</div>
+              <div className="faint tiny" style={{ marginTop: 2 }}>{triggerText(x.trigger)}{x.durationMs ? ` · ${duration(x.durationMs)}` : ""}{x.runtime ? ` · ${RUNTIME[x.runtime] ?? x.runtime}` : ""}</div>
             </button>
           ))}
         </div>
@@ -186,7 +191,7 @@ function Deployments({ site, selectedId, onSelect }: { site: any; selectedId: st
                 <span>Started {timeAgo(d.startedAt || d.createdAt)}</span>
                 {d.durationMs && <span>Took {duration(d.durationMs)}</span>}
                 {d.port && <span>Port {d.port}</span>}
-                <span>Trigger: {d.trigger}</span>
+                <span>{triggerText(d.trigger)}</span>
               </div>
             </div>
             {d.status === "waiting_input" && d.prompt && <PromptCard deployment={d} onAnswered={() => dep.refetch()} />}
@@ -252,22 +257,31 @@ function Variables({ site }: { site: any }) {
       <div className="card">
         <div className="card-head"><h3>Set variables</h3><span className="right faint small">{list.data?.length ?? 0} stored</span></div>
         {list.data && list.data.length > 0 && (
-          <div className="list">
+          <div className="list var-list">
+            <div className="var-row var-head" aria-hidden>
+              <span className="grow">Name</span>
+              {canBuild && <span className="var-build" title="Also given to the build">Build</span>}
+              <span className="var-value desktop-only">Value</span>
+              <span className="var-when desktop-only">Changed</span>
+              <span className="var-actions" />
+            </div>
             {list.data.map((v: any) => (
-              <div key={v.key} className="row" style={{ padding: "10px 18px" }}>
+              <div key={v.key} className="var-row">
                 <span className="mono small strong grow ellipsis">{v.key}</span>
                 {canBuild && (
-                  <label className="row small muted" style={{ gap: 6 }} title="Also give this variable to the build">
+                  <label className="var-build env-build" title="Also give this variable to the build">
                     <input type="checkbox" checked={!!v.buildTime} disabled={setBuild.isLoading} onChange={(e) => setBuild.mutate({ id: site.id, key: v.key, buildTime: e.target.checked }, { onSuccess: done, onError: (er) => toast.error(errMsg(er)) })} />
-                    Build
+                    <span className="sr-only">Build</span>
                   </label>
                 )}
-                <span className="mono faint small">••••••••</span>
-                <span className="faint small" style={{ width: 90, textAlign: "right" }}>{timeAgo(v.updatedAt)}</span>
+                <span className="var-value mono faint small desktop-only">••••••••</span>
+                <span className="var-when faint small desktop-only">{timeAgo(v.updatedAt)}</span>
+                <span className="var-actions">
                 <button className="btn btn-ghost btn-sm" onClick={() => setRows((r) => [...r.filter((x) => x.key !== v.key), { key: v.key, value: "", buildTime: !!v.buildTime }])}>Change</button>
                 <button className="icon-btn" aria-label={`Remove ${v.key}`} onClick={() => unset.mutate({ id: site.id, key: v.key }, { onSuccess: done })}>
                   <Trash2 size={14} />
                 </button>
+                </span>
               </div>
             ))}
           </div>
