@@ -31,6 +31,17 @@ import { desktopModeOn } from "./desktopKey";
 
 export const serverControlOn = (env: NodeJS.ProcessEnv = process.env) => env.SERVER_CONTROL === "true" && !desktopModeOn(env);
 
+/** An http:// control URL that is not this machine. */
+export function insecureControlUrl(url: string): boolean {
+  if (!/^http:\/\//i.test(url)) return false;
+  try {
+    const h = new URL(url).hostname.replace(/^\[|\]$/g, "");
+    return !(h === "localhost" || h === "::1" || /^127\./.test(h));
+  } catch {
+    return true;
+  }
+}
+
 export type ControlConfig = { url: string; token: string; device: string; name: string; version: string };
 
 const DEVICE_ID = /^[A-Za-z0-9._:-]{8,80}$/;
@@ -41,6 +52,10 @@ export function controlConfig(env: NodeJS.ProcessEnv = process.env): ControlConf
   const token = (env.CONTROL_TOKEN || "").trim();
   const device = (env.DK_SERVER_ID || "").trim();
   if (!/^https?:\/\/[^\s/]+/.test(url)) return { error: "CONTROL_SERVER_URL is not set to an http(s) address" };
+  // http:// sends this server's token (and the approvals) in clear text. Only for this machine, or by choice.
+  if (insecureControlUrl(url) && env.CONTROL_ALLOW_INSECURE !== "true") {
+    return { error: "CONTROL_SERVER_URL is http://, so this server's token would cross the network in clear text. Use https://, or set CONTROL_ALLOW_INSECURE=true (installer: --control-insecure) for a test between servers you trust" };
+  }
   if (!token.startsWith("dkc_")) return { error: "CONTROL_TOKEN is not a dkc_ token from the admin portal" };
   if (!DEVICE_ID.test(device)) return { error: "DK_SERVER_ID must be 8 to 80 letters, digits, dots, dashes, colons or underscores" };
   const name = (env.DK_SERVER_NAME || os.hostname() || "server").trim().slice(0, 100);
@@ -70,6 +85,8 @@ async function call<T>(cfg: ControlConfig, method: "GET" | "POST", path: string,
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(8000),
+      // A redirect could take the token somewhere else: the control server's address is the only one.
+      redirect: "error",
     });
   } catch {
     return { ok: false, status: 503, code: "control_unreachable", message: UNREACHABLE };

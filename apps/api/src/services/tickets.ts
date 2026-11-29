@@ -19,7 +19,7 @@ import {
 import { hostingQueue } from "../queues";
 import { verifyToken } from "../middleware/requireAuth";
 import { desktopModeOn } from "./desktopKey";
-import { appNameOf, askTicket, controlConfig, controlKeys, registerInBackground, serverControlOn, type ControlConfig } from "./serverControl";
+import { appNameOf, askTicket, controlConfig, controlKeys, insecureControlUrl, registerInBackground, serverControlOn, type ControlConfig } from "./serverControl";
 
 /**
  * Tickets in the machine's API (Deploy King Desktop with a Deploy King account).
@@ -374,6 +374,7 @@ export function mountTickets(app: Express): boolean {
     app.use(ticketGate());
     if ("error" in cfg) console.error(`[ServerControl] ${cfg.error}: every deploy and change is refused until it is fixed.`);
     else {
+      if (insecureControlUrl(cfg.url)) console.warn(`[ServerControl] WARNING: ${cfg.url} is http://, not https://. This server's control token and every approval cross the network in clear text; anyone on the way can copy the token. Allowed only because CONTROL_ALLOW_INSECURE=true.`);
       console.log(`[ServerControl] every deploy and change is approved by ${cfg.url} first (this server: ${cfg.device})`);
       registerInBackground(cfg);
     }

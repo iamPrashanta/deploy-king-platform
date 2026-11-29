@@ -112,6 +112,13 @@ async function main() {
   pass(/metadata/.test(meta), "nobody's workflow reaches the cloud metadata address", meta);
   srv.close();
 
+  // ── Server control over plain http ─────────────────────────────────────────
+  const SC = await import(root + "/src/services/serverControl");
+  const env = (url: string, more: Record<string, string> = {}) => ({ CONTROL_SERVER_URL: url, CONTROL_TOKEN: "dkc_" + "a".repeat(40), DK_SERVER_ID: "srv-abcdefgh", ...more }) as any;
+  pass("error" in SC.controlConfig(env("http://203.0.113.5:8787")), "an http:// control server on another machine is refused: the server's token would cross the network in clear");
+  pass(!("error" in SC.controlConfig(env("http://203.0.113.5:8787", { CONTROL_ALLOW_INSECURE: "true" }))), "unless CONTROL_ALLOW_INSECURE=true says so (a test between two servers)");
+  pass(!("error" in SC.controlConfig(env("https://control.example.com"))) && !("error" in SC.controlConfig(env("http://127.0.0.1:8787"))), "https://, and http:// on this machine, need nothing");
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(failed ? `${failed} FAILED` : "hardening holds");
   process.exit(failed ? 1 : 0);
