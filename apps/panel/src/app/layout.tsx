@@ -4,8 +4,7 @@ import TRPCProvider from "@/trpc/Provider";
 import { AuthProvider } from "@/components/AuthProvider";
 import SessionManager from "@/components/SessionManager";
 import Shell from "@/components/shell/Shell";
-import { ThemeProvider, themeBootScript } from "@/components/theme";
-import { Toaster } from "sonner";
+import { ThemedToaster, ThemeProvider, themeBootScript } from "@/components/theme";
 
 const inter = Inter({ subsets: ["latin"], display: "swap" });
 const mono = JetBrains_Mono({ subsets: ["latin"], display: "swap", variable: "--mono" });
@@ -27,7 +26,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <AuthProvider>
               <SessionManager />
               <Shell>{children}</Shell>
-              <Toaster position="bottom-right" theme="system" richColors closeButton />
+              <ThemedToaster />
             </AuthProvider>
           </TRPCProvider>
         </ThemeProvider>

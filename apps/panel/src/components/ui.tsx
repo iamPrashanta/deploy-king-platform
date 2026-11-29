@@ -34,7 +34,7 @@ export function bytes(n: number | null | undefined): string {
 }
 
 export function Spinner({ size = 16 }: { size?: number }) {
-  return <Loader2 size={size} className="spin" />;
+  return <Loader2 size={size} className="spin" aria-hidden />;
 }
 
 type Tone = "ok" | "bad" | "warn" | "info" | "purple" | "neutral";
@@ -146,19 +146,33 @@ export function Dialog({ open, onClose, title, subtitle, children, footer, width
   footer?: React.ReactNode;
   width?: number;
 }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const titleId = React.useId();
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+  // Keyboard users land inside the dialog, and go back to where they were when it closes.
+  useEffect(() => {
+    if (!open) return;
+    const before = document.activeElement as HTMLElement | null;
+    const t = setTimeout(() => {
+      if (panel.current && !panel.current.contains(document.activeElement)) panel.current.focus({ preventScroll: true });
+    }, 0);
+    return () => {
+      clearTimeout(t);
+      if (before && document.contains(before)) before.focus({ preventScroll: true });
+    };
+  }, [open]);
   if (!open) return null;
   return (
     <div className="dialog-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" style={{ maxWidth: width }} role="dialog" aria-modal="true">
+      <div className="dialog" ref={panel} tabIndex={-1} style={{ maxWidth: width, outline: "none" }} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="dh">
           <div className="grow">
-            <h3 style={{ fontSize: 16 }}>{title}</h3>
+            <h3 id={titleId} style={{ fontSize: 16 }}>{title}</h3>
             {subtitle && <div className="muted small" style={{ marginTop: 2 }}>{subtitle}</div>}
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Close">

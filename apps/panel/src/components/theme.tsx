@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
+import { Toaster } from "sonner";
 
 export type ThemeChoice = "dark" | "light" | "system";
 const KEY = "dk-theme";
@@ -74,4 +75,10 @@ export function ThemeSwitch({ compact = false }: { compact?: boolean }) {
       ))}
     </div>
   );
+}
+
+/** Toasts in the panel's own theme (Night or Day), not the device's. */
+export function ThemedToaster() {
+  const { resolved } = useTheme();
+  return <Toaster position="bottom-right" theme={resolved} richColors closeButton toastOptions={{ className: "dk-toast" }} />;
 }
