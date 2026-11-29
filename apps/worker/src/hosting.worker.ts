@@ -236,8 +236,9 @@ async function prepareSource(site: Site, docRoot: string, log: DeployLog) {
     try {
       // "--" stops a hostile URL or branch being read as a git option;
       // GIT_TERMINAL_PROMPT=0 makes a private repo fail fast instead of waiting for a password.
-      await execa("git", [...gitAuthArgs(site.repoUrl, token), "clone", "--depth=1", "--single-branch", "--branch", branch, "--", site.repoUrl, docRoot], {
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      // Only https and ssh (submodules too), and no redirects: the URL's host was checked when the app was made.
+      await execa("git", ["-c", "http.followRedirects=false", "-c", "protocol.file.allow=never", ...gitAuthArgs(site.repoUrl, token), "clone", "--depth=1", "--single-branch", "--branch", branch, "--", site.repoUrl, docRoot], {
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "https:ssh" },
         timeout: 10 * 60_000,
       });
     } catch (err: any) {

@@ -89,6 +89,29 @@ async function main() {
   pass(!blocked("account:owner", t0 + 16 * 60_000), "and the limit ends after 15 minutes: nobody is locked out for good");
   RL.resetLimitsForTests();
 
+  // ── Outbound requests: Git repositories and workflow steps ─────────────────
+  const N = await import(from("@dbbkp/security"));
+  pass(N.addressKind("169.254.169.254") === "metadata" && N.addressKind("fd00:ec2::254") === "metadata" && N.addressKind("::ffff:169.254.169.254") === "metadata", "the cloud metadata address is recognised in every spelling");
+  pass(["127.0.0.1", "10.1.2.3", "172.18.0.4", "192.168.1.1", "::1", "::ffff:7f00:1", "0.0.0.0"].every((a) => N.addressKind(a) === "private") && N.addressKind("140.82.112.3") === "public", "loopback and private ranges are private, the rest public");
+  const V = await import(root + "/src/services/validation");
+  pass(V.repoHost("https://github.com/a/b.git") === "github.com" && V.repoHost("git@gitlab.com:a/b.git") === "gitlab.com" && V.repoHost("ssh://git@[::1]:22/x") === "::1", "the host of every kind of git URL is found");
+  pass(!!(await V.repoUrlProblem("https://169.254.169.254/latest/meta-data", { isAdmin: true })), "nobody, not even an admin, clones from the cloud metadata address");
+  pass(!!(await V.repoUrlProblem("https://127.0.0.1:4000/x.git", { isAdmin: false })) && (await V.repoUrlProblem("https://127.0.0.1:4000/x.git", { isAdmin: true })) === null, "a member cannot point a clone at the platform's own services; an admin can (own Git server)");
+  pass(!!(await V.repoUrlProblem("https://localhost/x.git", { isAdmin: false })), "a name that resolves to a private address counts as private");
+  pass(!!(await V.repoUrlProblem("file:///etc/passwd", { isAdmin: true })) && !!(await V.repoUrlProblem("ext::sh -c id", { isAdmin: true })), "file:// and ext:: URLs are refused");
+  pass(V.GIT_SAFE_ENV.GIT_ALLOW_PROTOCOL === "https:ssh" && V.GIT_SAFE_ARGS.includes("http.followRedirects=false"), "git runs with https and ssh only, and follows no redirect");
+  const http = await import("node:http");
+  const srv = http.createServer((_q, r) => r.end("internal")).listen(0, "127.0.0.1");
+  await new Promise((r) => srv.once("listening", r));
+  const port = (srv.address() as any).port;
+  const blockedFetch = await N.guardedFetch(`http://localhost:${port}/`, {}, { allowPrivate: false }).then(() => "reached", (e: any) => e.message);
+  pass(/private or internal/.test(blockedFetch), "a workflow of a member cannot reach a service on this machine, even through a name", blockedFetch);
+  const okFetch = await N.guardedFetch(`http://127.0.0.1:${port}/`, {}, { allowPrivate: true }).then((r: Response) => r.text(), (e: any) => e.message);
+  pass(okFetch === "internal", "an admin's workflow can", okFetch);
+  const meta = await N.guardedFetch("http://169.254.169.254/latest/meta-data/", {}, { allowPrivate: true }).then(() => "reached", (e: any) => e.message);
+  pass(/metadata/.test(meta), "nobody's workflow reaches the cloud metadata address", meta);
+  srv.close();
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(failed ? `${failed} FAILED` : "hardening holds");
   process.exit(failed ? 1 : 0);

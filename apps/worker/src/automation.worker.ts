@@ -2,6 +2,7 @@ import "./env";
 import { Worker, Queue, type Job } from "bullmq";
 import dns from "node:dns/promises";
 import net from "node:net";
+import { addressKind, guardedFetch } from "@dbbkp/security";
 import { connection } from "./connection";
 import { db, automations, automationRuns, sites, deployments, users, type AutomationGraph, type AutomationStep, type Site } from "@dbbkp/db";
 import { and, desc, eq, isNotNull } from "drizzle-orm";
@@ -51,45 +52,8 @@ function render(value: unknown, ctx: Ctx): string {
  */
 const ALLOW_PRIVATE_FOR_ALL = process.env.WORKFLOW_ALLOW_PRIVATE === "true";
 
-function v4Parts(a: string): number[] | null {
-  const m = /^(?:::ffff:)?(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i.exec(a);
-  return m ? m.slice(1).map(Number) : null;
-}
-export function addressKind(addr: string): "metadata" | "private" | "public" {
-  const a = addr.toLowerCase();
-  const p = v4Parts(a);
-  if (p) {
-    if (p[0] === 169 && p[1] === 254) return "metadata";
-    if (a.endsWith("100.100.100.200")) return "metadata";
-    if (p[0] === 0 || p[0] === 127 || p[0] === 10) return "private";
-    if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return "private";
-    if (p[0] === 192 && p[1] === 168) return "private";
-    if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return "private"; // carrier-grade NAT
-    if (p[0] >= 224) return "private"; // multicast and reserved
-    return "public";
-  }
-  if (/^fe[89ab]/.test(a) || a === "fd00:ec2::254") return "metadata";
-  if (a === "::1" || a === "::" || /^f[cd]/.test(a)) return "private";
-  // IPv6 forms that carry an IPv4 address (::ffff:7f00:1, ::7f00:1, 64:ff9b::7f00:1) are judged by that address.
-  const g = v6Groups(a);
-  if (g) {
-    const zeros = g.slice(0, 5).every((x) => x === 0);
-    const nat64 = g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0);
-    if ((zeros && (g[5] === 0xffff || g[5] === 0)) || nat64) {
-      return addressKind(`${g[6] >> 8}.${g[6] & 255}.${g[7] >> 8}.${g[7] & 255}`);
-    }
-  }
-  return "public";
-}
-function v6Groups(a: string): number[] | null {
-  if (!net.isIPv6(a) || a.includes(".")) return null;
-  const [head, tail] = a.split("::");
-  const h = head ? head.split(":") : [];
-  const t = tail !== undefined ? (tail ? tail.split(":") : []) : null;
-  const parts = t === null ? h : [...h, ...Array(8 - h.length - t.length).fill("0"), ...t];
-  return parts.length === 8 ? parts.map((x) => parseInt(x || "0", 16)) : null;
-}
-
+// The address rules and the connect-time check live in @dbbkp/security (netguard.ts), shared with the API's Git checks.
+export { addressKind };
 async function assertSafeUrl(raw: string, opts: { httpsOnly?: boolean; allowPrivate: boolean }) {
   let u: URL;
   try {
@@ -118,7 +82,9 @@ async function safeFetch(url: string, init: RequestInit, opts: { httpsOnly?: boo
   let body = init.body;
   for (let hop = 0; hop <= 5; hop++) {
     await assertSafeUrl(current, opts);
-    const res = await fetch(current, { ...init, method, body, redirect: "manual" });
+    // The address is checked again when the connection is made: a name that answered with a public
+    // address a moment ago can answer with a private one now (DNS rebinding).
+    const res = await guardedFetch(current, { headers: init.headers as Record<string, string>, signal: init.signal ?? undefined, method, body: typeof body === "string" ? body : undefined }, { allowPrivate: opts.allowPrivate || ALLOW_PRIVATE_FOR_ALL });
     if (![301, 302, 303, 307, 308].includes(res.status)) return res;
     const next = res.headers.get("location");
     if (!next) return res;

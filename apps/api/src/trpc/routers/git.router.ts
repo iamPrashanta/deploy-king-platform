@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import execa from "execa";
 import { TRPCError } from "@trpc/server";
-import { router, protectedProcedure, adminProcedure, type Context } from "../trpc";
+import { router, protectedProcedure, adminProcedure, permissionProcedure, type Context } from "../trpc";
 import { db, gitProviders, githubAppInstallations } from "@dbbkp/db";
 import { logAudit } from "@dbbkp/audit";
 import * as ghApp from "@dbbkp/github";
@@ -13,7 +13,8 @@ import { desc, eq } from "drizzle-orm";
 import { encrypt } from "@dbbkp/security";
 import { analyzeProject, appFolders, gitAuthArgs, normalizeRootDirectory, redactToken, resolveBuildRoot, slugify } from "@dbbkp/buildplan";
 import { githubUser, providerRepos, providerWithToken } from "../../services/github";
-import { isValidBranch, isValidRepoUrl } from "../../services/validation";
+import { GIT_SAFE_ARGS, GIT_SAFE_ENV, isValidBranch, isValidRepoUrl, repoUrlProblem } from "../../services/validation";
+import { PERMISSIONS } from "../../utils/rbac";
 import { dropEscapingLinks } from "@dbbkp/backup";
 
 async function tokenFor(ctx: any, providerId?: string | null) {
@@ -158,16 +159,19 @@ export const gitRouter = router({
   }),
 
   /** Branches of any git URL (works for public repos without a provider). */
-  branches: protectedProcedure
+  // Both reach out to a URL a user typed, so they need the right to deploy (not viewers) and a host that is allowed.
+  branches: permissionProcedure(PERMISSIONS.SITE_DEPLOY)
     .input(z.object({ repoUrl: z.string().max(2000), providerId: z.string().uuid().nullish() }))
     .query(async ({ ctx, input }) => {
       if (!isValidRepoUrl(input.repoUrl)) throw new TRPCError({ code: "BAD_REQUEST", message: "Not a valid git URL" });
+      const problem = await repoUrlProblem(input.repoUrl, { isAdmin: ctx.user!.role === "admin" });
+      if (problem) throw new TRPCError({ code: "BAD_REQUEST", message: problem });
       const token = await tokenFor(ctx, input.providerId);
       try {
         const { stdout } = await execa(
           "git",
-          [...gitAuthArgs(input.repoUrl, token), "ls-remote", "--symref", "--", input.repoUrl, "HEAD", "refs/heads/*"],
-          { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 20_000 }
+          [...GIT_SAFE_ARGS, ...gitAuthArgs(input.repoUrl, token), "ls-remote", "--symref", "--", input.repoUrl, "HEAD", "refs/heads/*"],
+          { env: { ...process.env, ...GIT_SAFE_ENV }, timeout: 20_000 }
         );
         let defaultBranch: string | null = null;
         const branches: string[] = [];
@@ -194,7 +198,7 @@ export const gitRouter = router({
    * with the same planner the worker uses, so the user sees what was found,
    * whether it can run, and what is still needed before anything is built.
    */
-  inspect: protectedProcedure
+  inspect: permissionProcedure(PERMISSIONS.SITE_DEPLOY)
     .input(
       z.object({
         repoUrl: z.string().max(2000),
@@ -208,14 +212,16 @@ export const gitRouter = router({
     .mutation(async ({ ctx, input }) => {
       if (!isValidRepoUrl(input.repoUrl)) throw new TRPCError({ code: "BAD_REQUEST", message: "Not a valid git URL" });
       if (!isValidBranch(input.branch)) throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid branch" });
+      const problem = await repoUrlProblem(input.repoUrl, { isAdmin: ctx.user!.role === "admin" });
+      if (problem) throw new TRPCError({ code: "BAD_REQUEST", message: problem });
       const token = await tokenFor(ctx, input.providerId);
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), "dbbkp-inspect-"));
       try {
         try {
           await execa(
             "git",
-            [...gitAuthArgs(input.repoUrl, token), "clone", "--depth=1", "--single-branch", "--branch", input.branch, "--", input.repoUrl, dir],
-            { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 120_000 }
+            [...GIT_SAFE_ARGS, ...gitAuthArgs(input.repoUrl, token), "clone", "--depth=1", "--single-branch", "--branch", input.branch, "--", input.repoUrl, dir],
+            { env: { ...process.env, ...GIT_SAFE_ENV }, timeout: 120_000 }
           );
         } catch (err: any) {
           const msg = redactToken(String(err.stderr || err.message), token);
