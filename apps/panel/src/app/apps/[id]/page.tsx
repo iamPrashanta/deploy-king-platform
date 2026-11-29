@@ -14,6 +14,7 @@ import { EnvEditor, rowBuildTime, type EnvRow } from "@/components/EnvEditor";
 import { JobsTab } from "@/components/AppJobs";
 import { WorkersTab } from "@/components/AppWorkers";
 import { DomainsTab } from "@/components/AppDomains";
+import { AnsiText, stripAnsi } from "@/components/ansi";
 
 type Tab = "deployments" | "logs" | "variables" | "domains" | "workers" | "jobs" | "settings";
 
@@ -33,11 +34,16 @@ function LogView({ text, follow }: { text: string; follow: boolean }) {
       {lines.map((l, i) => {
         const m = l.match(/^\[(\d{4}-\d\d-\d\dT[\d:.]+Z)\] (.*)$/);
         const msg = m ? m[2] : l;
-        const cls = /failed|error|ERR!|exited/i.test(msg) ? "err" : /Health check passed|Deployment live|Answer:/.test(msg) ? "okl" : m ? "step" : undefined;
+        const plain = stripAnsi(msg);
+        // A line that brings its own colours (Composer, npm, artisan…) keeps them; others get ours.
+        const coloured = plain !== msg && msg.includes("\x1b[");
+        const cls = coloured ? undefined : /failed|error|ERR!|exited/i.test(plain) ? "err" : /Health check passed|Deployment live|Answer:/.test(plain) ? "okl" : m ? "step" : undefined;
         return (
           <div key={i}>
             {m && <span className="ts">{new Date(m[1]).toLocaleTimeString()} </span>}
-            <span className={cls}>{msg}</span>
+            <span className={cls}>
+              <AnsiText text={msg} />
+            </span>
           </div>
         );
       })}
