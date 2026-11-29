@@ -2,6 +2,10 @@ import type { AppRouter } from "../trpc";
 import { BASE_DOMAIN, PUBLIC_HTTP_PORT, TLS_ENABLED } from "../config";
 import type { TokenScope } from "../services/apiTokens";
 import { anyObj, bool, int, obj, str, strList, strMap, type InputSchema } from "./schema";
+import { BUILD_TYPES, PHP_VERSIONS } from "@dbbkp/buildplan";
+
+const buildAs = str(`How to build a repository: ${BUILD_TYPES.map((b) => `${b.value} (${b.label})`).join(", ")}. Leave out for auto.`, { enum: BUILD_TYPES.map((b) => b.value) });
+const phpVersion = str("PHP version for PHP apps. Leave out (or auto) to use the lowest version composer.json accepts.", { enum: ["auto", ...PHP_VERSIONS] });
 
 export type Caller = ReturnType<AppRouter["createCaller"]>;
 export type ToolCtx = { caller: Caller; user: { sub: string; username: string; role: string } };
@@ -207,12 +211,14 @@ export const TOOLS: Tool[] = [
         repoUrl: str("https:// git URL, e.g. https://github.com/owner/repo"),
         branch: str("Branch", { maxLength: 100 }),
         rootDirectory: str("Check this folder instead of the repository root (see appFolders in the result)", { maxLength: 255 }),
+        buildAs,
+        phpVersion,
       },
       ["repoUrl"]
     ),
     annotations: { readOnlyHint: true, openWorldHint: true },
     run: async (a, t) => {
-      const r: any = await t.caller.git.inspect({ repoUrl: a.repoUrl, branch: a.branch || "main", rootDirectory: a.rootDirectory });
+      const r: any = await t.caller.git.inspect({ repoUrl: a.repoUrl, branch: a.branch || "main", rootDirectory: a.rootDirectory, type: a.buildAs, phpVersion: a.phpVersion });
       const p = r.report ?? {};
       return {
         repo: a.repoUrl,
@@ -226,7 +232,18 @@ export const TOOLS: Tool[] = [
         runtime: p.runtime,
         port: p.port,
         checks: p.checks,
-        variables: (p.env ?? []).map((e: any) => ({ key: e.key, example: e.example, canGenerate: e.canGenerate, note: e.placeholder ? "placeholder in the repo, set a real value" : undefined })),
+        // Only required ones need a value from the user; canGenerate ones are made by Deploy King; setByDeployKing ones are left out.
+        variables: (p.env ?? []).filter((e: any) => !e.platform).map((e: any) => ({
+          key: e.key,
+          example: e.example || undefined,
+          required: e.required || undefined,
+          canGenerate: e.canGenerate || undefined,
+          isAppUrl: e.appUrl || undefined,
+          note: e.note ?? (e.placeholder && e.example ? "example value in the repo" : undefined),
+        })),
+        versions: p.versions,
+        keepsDataIn: p.volumes?.length ? p.volumes.map((v: any) => v.mountPath) : undefined,
+        suggestions: p.suggestions?.length ? p.suggestions : undefined,
         services: p.services,
         questions: p.questions,
         error: p.error,
@@ -331,7 +348,7 @@ export const TOOLS: Tool[] = [
   {
     name: "create_app",
     title: "Create and deploy an app",
-    description: `Creates an app from a git repository (repoUrl) or a container image (image) and starts its first deploy. A plain name becomes <name>.${BASE_DOMAIN}. For repositories, run check_repo first and pass the port and variables it reports. Then call wait_for_deploy.`,
+    description: `Creates an app from a git repository (repoUrl) or a container image (image) and starts its first deploy. A plain name becomes <name>.${BASE_DOMAIN}. For repositories, run check_repo first and pass the port and the variables it marks required (secrets it can generate and the app's address are set by Deploy King). Then call wait_for_deploy.`,
     scope: "deploy",
     inputSchema: obj(
       {
@@ -344,6 +361,8 @@ export const TOOLS: Tool[] = [
         buildVariables: strList("Names from variables that the build itself reads (NEXT_PUBLIC_*, VITE_* and similar). Those prefixes are detected without listing them."),
         rootDirectory: str("Folder inside the repository to build, for repositories with several apps, e.g. apps/web", { maxLength: 255 }),
         memoryMb: int("Memory limit in MB", { minimum: 128, maximum: 65536 }),
+        buildAs,
+        phpVersion,
       },
       ["name"]
     ),
@@ -358,7 +377,8 @@ export const TOOLS: Tool[] = [
       const s: any = await t.caller.sites.create({
         domain,
         source: a.image ? "image" : "git",
-        runtime: a.image ? "image" : "auto",
+        runtime: a.image ? "image" : a.buildAs || "auto",
+        ...(a.image || !a.phpVersion ? {} : { phpVersion: a.phpVersion }),
         repoUrl: a.repoUrl,
         branch: a.branch || "main",
         image: a.image,

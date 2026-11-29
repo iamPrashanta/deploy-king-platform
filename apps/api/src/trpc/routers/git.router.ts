@@ -11,7 +11,7 @@ import * as ghApp from "@dbbkp/github";
 import { JWT_SECRET, PUBLIC_API_URL } from "../../config";
 import { desc, eq } from "drizzle-orm";
 import { encrypt } from "@dbbkp/security";
-import { analyzeProject, appFolders, gitAuthArgs, normalizeRootDirectory, redactToken, resolveBuildRoot, slugify } from "@dbbkp/buildplan";
+import { analyzeProject, appFolders, BUILD_TYPES, PHP_VERSIONS, gitAuthArgs, normalizeRootDirectory, redactToken, resolveBuildRoot, slugify } from "@dbbkp/buildplan";
 import { githubUser, providerRepos, providerWithToken } from "../../services/github";
 import { isValidBranch, isValidRepoUrl } from "../../services/validation";
 
@@ -199,7 +199,9 @@ export const gitRouter = router({
         repoUrl: z.string().max(2000),
         branch: z.string().max(100),
         providerId: z.string().uuid().nullish(),
-        type: z.enum(["auto", "static", "node", "python", "php", "go", "docker"]).optional(),
+        type: z.enum(BUILD_TYPES.map((b) => b.value) as [string, ...string[]]).optional(),
+        // The PHP version the app will be set to; "auto" (or left out) = what composer.json accepts.
+        phpVersion: z.enum(["auto", ...PHP_VERSIONS] as [string, ...string[]]).nullish(),
         port: z.number().int().min(1).max(65535).nullish(),
         rootDirectory: z.string().max(255).nullish(),
       })
@@ -236,7 +238,7 @@ export const gitRouter = router({
         } catch (err: any) {
           throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
         }
-        const report = analyzeProject(buildRoot, { type: input.type ?? "auto", port: input.port ?? null });
+        const report = analyzeProject(buildRoot, { type: input.type ?? "auto", port: input.port ?? null, phpVersion: input.phpVersion && input.phpVersion !== "auto" ? input.phpVersion : null });
         return {
           rootDirectory,
           folders: appFolders(dir),

@@ -61,16 +61,16 @@ ${toolList}
 ## Deploy a repository
 
 1. \`check_repo\` with the repository URL. If the verdict is not deployable, tell the user what to fix and stop. If the repository holds several apps, the result lists \`appFolders\`: run check_repo again with \`rootDirectory\` set to the app's folder. Then \`check_fit\` (with the memory limit, if you will set one): if it is blocked, tell the user the reasons and what to change, and stop. A token cannot deploy past a block; only the server owner can, in the panel.
-2. \`create_app\` with a short name, the repoUrl, the branch, the rootDirectory if you used one, the port check_repo found, and the variables it lists. Ask the user for real secret values; never invent them. Variables the build reads (NEXT_PUBLIC_*, VITE_* and similar are detected; list others in \`buildVariables\`) are also passed to the build.
+2. \`create_app\` with a short name, the repoUrl, the branch, the rootDirectory if you used one, the port check_repo found, and values for the variables it marks \`required\`. Secrets it marks \`canGenerate\` (APP_KEY, SECRET_KEY_BASE, ...) and the app's address (APP_URL) are set by Deploy King. Ask the user for real secret values; never invent them. Most kinds of project build without a Dockerfile: Node.js, Bun, Deno, PHP (Laravel, Symfony, WordPress), Python (Django, Flask, FastAPI), Ruby on Rails, Go, Rust, Java (Spring Boot), .NET and static sites. Variables the build reads (NEXT_PUBLIC_*, VITE_* and similar are detected; list others in \`buildVariables\`) are also passed to the build.
 3. \`wait_for_deploy\`. Repeat while the result is \`still_running\`.
 4. If the result is \`needs_answer\`, read the question and its answers, choose one (ask the user if it is not obvious), call \`answer_deploy_question\`, then \`wait_for_deploy\` again.
-5. When the result is \`live\`, give the user the URL.
+5. When the result is \`live\`, give the user the URL. If check_repo listed \`suggestions\` (a queue worker, a scheduler), offer to add them with \`add_worker\` or \`add_scheduled_job\`; do not add them without asking.
 
 To deploy an image instead (for example n8nio/n8n:latest), call \`create_app\` with image and port.
 
 ## Fix a failed deploy
 
-1. \`wait_for_deploy\` or \`get_deploy_log\` shows the error and the end of the log.
+1. \`wait_for_deploy\` or \`get_deploy_log\` shows the error and the end of the log. When Deploy King knows the cause, the error starts with one plain sentence saying what went wrong and what to change.
 2. Usual causes: the app listens on another port, it ran out of memory, a variable is missing, or the build command fails.
    An app whose status is \`crashing\` went live and then kept restarting: \`get_app\` shows the restart count and last output.
 3. Fix the code or settings (set_env for variables), then \`deploy_app\`. For a crash after going live, read \`get_app_logs\`.

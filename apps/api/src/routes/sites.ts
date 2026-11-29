@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import os from "os";
 import { db, sites } from "@dbbkp/db";
 import { desc, eq } from "drizzle-orm";
+import { BUILD_TYPES } from "@dbbkp/buildplan";
 import { enqueueDeploy } from "../services/deploy";
 import { DEFAULT_APP_MEMORY_MB, capacity, evaluateFit } from "../services/capacity";
 import { visibleSites } from "../services/team";
@@ -21,7 +22,7 @@ const upload = multer({
   limits: { fileSize: 500 * 1024 * 1024, files: 1 },
 });
 
-const RUNTIMES = new Set(["auto", "static", "node", "python", "php", "go", "docker"]);
+const RUNTIMES = new Set(BUILD_TYPES.map((b) => b.value));
 
 // ─── POST /api/sites/upload ──────────────────────────────────────────────────
 // ZIP deployments. This router is mounted behind requireAuth.
@@ -70,6 +71,7 @@ router.post("/upload", upload.single("project"), ticketFileCheck, async (req: an
         type,
         docRoot: sitePath,
         port: null,
+        phpVersion: "auto",
         source: "zip",
         status: "provisioning",
       })

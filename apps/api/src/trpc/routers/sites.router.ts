@@ -14,7 +14,7 @@ import { PERMISSIONS } from "../../utils/rbac";
 import { enqueueDeploy } from "../../services/deploy";
 import { DEFAULT_APP_MEMORY_MB, assertFits } from "../../services/capacity";
 import { visibleSite, visibleSites } from "../../services/team";
-import { normalizeRootDirectory } from "@dbbkp/buildplan";
+import { normalizeRootDirectory, PHP_VERSIONS, SITE_TYPES } from "@dbbkp/buildplan";
 import {
   demuxLogs,
   isValidBranch,
@@ -29,7 +29,10 @@ import {
 
 const docker = new Docker();
 
-export const RUNTIMES = ["auto", "static", "node", "python", "php", "go", "docker", "image"] as const;
+// Build types come from the planner (BUILD_TYPES), so a new runtime is accepted everywhere at once.
+export const RUNTIMES = SITE_TYPES;
+// "auto" = the lowest PHP version the project's composer.json accepts.
+const phpVersionInput = z.enum(["auto", ...PHP_VERSIONS] as [string, ...string[]]);
 
 const volumeInput = z.object({ name: z.string(), mountPath: z.string() });
 // buildTime: also give the variable to the image build (NEXT_PUBLIC_*, VITE_* ...). Left out = keep what it was.
@@ -121,6 +124,7 @@ export const sitesRouter = router({
         cpuLimit: z.number().int().min(1).max(64).optional(),
         // Build from a folder inside the repository (monorepos), e.g. "apps/web".
         rootDirectory: z.string().max(255).optional(),
+        phpVersion: phpVersionInput.optional(),
         // "Deploy anyway" when the app does not fit. Honoured for the server owner in the panel only.
         allowOverCapacity: z.boolean().optional(),
       })
@@ -177,6 +181,7 @@ export const sitesRouter = router({
           ...(input.cpuLimit ? { cpuLimit: input.cpuLimit } : {}),
           branch: input.branch,
           rootDirectory,
+          phpVersion: input.phpVersion ?? "auto",
           buildCommand: input.buildCommand?.trim() || null,
           startCommand: input.startCommand?.trim() || null,
           // ZIP sites wait for their upload; git sites start deploying straight away.
@@ -247,6 +252,7 @@ export const sitesRouter = router({
         cpuLimit: z.number().int().min(1).max(64).optional(),
         memoryLimit: z.number().int().min(64).max(65536).optional(),
         rootDirectory: z.string().max(255).nullable().optional(),
+        phpVersion: phpVersionInput.optional(),
         allowOverCapacity: z.boolean().optional(),
       })
     )
@@ -300,6 +306,7 @@ export const sitesRouter = router({
           ...(input.cpuLimit !== undefined ? { cpuLimit: input.cpuLimit } : {}),
           ...(input.memoryLimit !== undefined ? { memoryLimit: input.memoryLimit } : {}),
           ...(rootDirectory !== undefined ? { rootDirectory } : {}),
+          ...(input.phpVersion !== undefined ? { phpVersion: input.phpVersion } : {}),
           updatedAt: new Date(),
         })
         .where(eq(sites.id, site.id))
