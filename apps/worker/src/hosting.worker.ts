@@ -55,6 +55,10 @@ const KEEP_IMAGES = Math.max(1, Number(process.env.DEPLOY_KEEP_IMAGES || 5));
 const MAX_LOG_CHARS = 400_000;
 // How long a deploy waits for the user to answer a question before giving up.
 const PROMPT_TIMEOUT_MS = Number(process.env.DEPLOY_PROMPT_TIMEOUT_MS || 15 * 60_000);
+// Every app shares one network with the others and with the proxy. NET_RAW lets a container forge
+// packets on it (ARP spoofing another app's traffic, raw sockets); almost no web app needs it (ping does).
+// DK_APP_CAP_DROP=none keeps Docker's defaults; a comma list drops those capabilities instead.
+const APP_CAP_DROP = (process.env.DK_APP_CAP_DROP ?? "NET_RAW").split(",").map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z_]{2,30}$/.test(c) && c !== "NONE");
 
 type DeployJobData = {
   siteId: string;
@@ -850,6 +854,7 @@ async function deploySite(job: Job<DeployJobData>) {
           PidsLimit: site.pidsLimit || 256,
           ReadonlyRootfs: site.isReadOnly || false,
           SecurityOpt: ["no-new-privileges"],
+          CapDrop: APP_CAP_DROP,
           // If the server does run out of memory, the system stops an app first, never the platform's own containers.
           OomScoreAdj: 500,
           // Keep at most 3 x 10 MB of output per app, so logs cannot fill the disk.
@@ -1081,6 +1086,7 @@ async function syncWorkers(site: Site, log: DeployLog = quietLog) {
           PidsLimit: site.pidsLimit || 256,
           ReadonlyRootfs: site.isReadOnly || false,
           SecurityOpt: ["no-new-privileges"],
+          CapDrop: APP_CAP_DROP,
           OomScoreAdj: 500,
           LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } },
         },

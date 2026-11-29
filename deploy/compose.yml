@@ -130,7 +130,9 @@ services:
         condition: service_healthy
       dbbkp-redis:
         condition: service_healthy
-    networks: [internal, apps]
+    # Not on the apps network: a deployed app must not reach the API's own port (its /internal routes,
+    # its sign-in without the panel's limits). Browsers reach it through the panel, which is on both.
+    networks: [internal]
 
   dbbkp-worker:
     image: ${DK_IMAGE_PREFIX:-deploy-king}-worker:${DK_TAG:-local}
