@@ -76,6 +76,12 @@ const RULES: Rule[] = [
     const ext = m[1] ?? "gd";
     return { cause: "php-extension", sentence: `The PHP extension ${ext} is missing. Add "ext-${ext}": "*" to "require" in composer.json, commit it, and deploy again: the build then installs it.` };
   },
+  (text) => {
+    const m = first(text, /requires ([\w.-]+\/[\w.-]+) [^\n]*?these were not loaded, because they are affected by security advisories/);
+    return m
+      ? { cause: "security-advisory", sentence: `Composer refused every allowed version of ${m[1]} because they have known security problems. Update ${m[1]} in composer.json to a fixed version (or commit a composer.lock to install exact versions), then deploy again.` }
+      : null;
+  },
   (text) =>
     /No application encryption key has been specified|MissingAppKeyException/.test(text)
       ? { cause: "laravel-app-key", sentence: "APP_KEY is not set. Add it in the app's variables (the Generate button makes one) and restart the app." }

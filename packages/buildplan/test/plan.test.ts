@@ -292,5 +292,9 @@ test("explains known failures in one sentence, with a one-click fix where there 
   assert.equal(explainFailure({ stage: "start", message: "The app exited", log: "Illuminate\\Encryption\\MissingAppKeyException: No application encryption key has been specified." })?.cause, "laravel-app-key");
   assert.equal(explainFailure({ stage: "start", message: "x", log: "SQLSTATE[HY000] [2002] Connection refused (Connection: mysql, SQL: select 1)" })?.cause, "database");
   assert.equal(explainFailure({ stage: "build", message: 'Could not work out how to start this app: package.json has no "start" script' })?.cause, "start-command");
+  assert.equal(
+    explainFailure({ stage: "build", message: "", log: 'Root composer.json requires laravel/framework ^11.31, found laravel/framework[v11.31.0, ..., v11.57.2] but these were not loaded, because they are affected by security advisories ("PKSA-yxbx")' })?.cause,
+    "security-advisory"
+  );
   assert.equal(explainFailure({ stage: "build", message: "something nobody has seen before" }), null);
 });
