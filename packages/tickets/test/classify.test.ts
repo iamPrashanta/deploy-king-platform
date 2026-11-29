@@ -16,7 +16,7 @@ const call = (name: unknown, id: number | undefined = 1) => ({ jsonrpc: "2.0", .
 // has to be done here too, so it cannot happen by accident. Everything not named here is `change`.
 const TRPC_DEPLOY = ["sites.create", "sites.redeploy", "sites.rollback", "pipeline.run"];
 const TRPC_DELETE = [
-  "automations.delete", "backup.deletePolicy", "backup.removeDestination", "cron.delete", "database.delete", "files.delete", "files.remove",
+  "automations.delete", "backup.deletePolicy", "backup.removeDestination", "cron.delete", "database.delete", "domains.remove", "domains.cloudflareDisconnect", "files.delete", "files.remove",
   "git.appRemove", "git.disconnect", "host.remove", "nodes.delete", "pipeline.delete", "secrets.delete", "servers.deleteKey", "servers.remove",
   "sites.delete", "system.cleanup", "system.cleanupRemove", "team.remove", "workers.delete",
 ];
@@ -26,8 +26,8 @@ const TRPC_EXEMPT = [
   "team.accept", "team.requestAccess", "git.inspect",
 ];
 const TOOLS_DEPLOY = ["create_app", "deploy_app", "rollback_app"];
-const TOOLS_DELETE = ["delete_app"];
-const TOOLS_CHANGE = ["answer_deploy_question", "set_env", "run_workflow", "add_scheduled_job", "add_worker", "create_database"];
+const TOOLS_DELETE = ["delete_app", "remove_domain"];
+const TOOLS_CHANGE = ["answer_deploy_question", "set_env", "run_workflow", "add_scheduled_job", "add_worker", "create_database", "add_domain", "check_domain"];
 
 function expectedTrpc(name: string): TicketAction | "exempt" {
   if (TRPC_DEPLOY.includes(name)) return "deploy";
@@ -54,9 +54,9 @@ test("every tRPC mutation in the table has the class written here, alone and in 
 
 test("how many of each class (a new mutation changes these numbers on purpose)", () => {
   const count = (a: string) => Object.keys(TRPC_MUTATIONS).filter((n) => expectedTrpc(n) === a).length;
-  assert.deepEqual({ total: Object.keys(TRPC_MUTATIONS).length, deploy: count("deploy"), change: count("change"), delete: count("delete"), exempt: count("exempt") }, { total: 125, deploy: 4, change: 89, delete: 20, exempt: 12 });
-  assert.equal(Object.keys(MCP_TOOLS).length, 25);
-  assert.equal(Object.values(MCP_TOOLS).filter((e) => e === "exempt").length, 15);
+  assert.deepEqual({ total: Object.keys(TRPC_MUTATIONS).length, deploy: count("deploy"), change: count("change"), delete: count("delete"), exempt: count("exempt") }, { total: 134, deploy: 4, change: 96, delete: 22, exempt: 12 });
+  assert.equal(Object.keys(MCP_TOOLS).length, 29);
+  assert.equal(Object.values(MCP_TOOLS).filter((e) => e === "exempt").length, 16);
 });
 
 test("a first deploy of a new app is labelled create-app on every path (the plan's running-apps limit looks at it)", () => {

@@ -68,6 +68,12 @@ ${toolList}
 
 To deploy an image instead (for example n8nio/n8n:latest), call \`create_app\` with image and port.
 
+## Attach a domain
+
+1. \`add_domain\` with the app and the domain (example.com). The www name is added too and redirects to it, unless www is false.
+2. If the result lists \`recordsToCreate\`, give the user those records exactly ("A record, name @, value …"). With Cloudflare connected they are made for them; if Cloudflare already had other records for the name, ask the user before calling again with replace true.
+3. \`check_domain\` after the user says the records are set. HTTPS is issued by itself once DNS points at this server; the status then goes from "Issuing certificate" to "Active". No wildcards.
+
 ## Fix a failed deploy
 
 1. \`wait_for_deploy\` or \`get_deploy_log\` shows the error and the end of the log.

@@ -38,6 +38,9 @@ importers:
       '@dbbkp/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@dbbkp/domains':
+        specifier: workspace:*
+        version: link:../../packages/domains
       '@dbbkp/github':
         specifier: workspace:^
         version: link:../../packages/github
@@ -318,6 +321,9 @@ importers:
       '@dbbkp/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@dbbkp/domains':
+        specifier: workspace:*
+        version: link:../../packages/domains
       '@dbbkp/github':
         specifier: workspace:^
         version: link:../../packages/github

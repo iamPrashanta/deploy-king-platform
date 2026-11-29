@@ -76,6 +76,17 @@ export const TRPC_MUTATIONS: Readonly<Record<string, Entry>> = {
   "database.revealConnection": change("reveal-database-address"),
   "database.delete": del("delete-database"),
 
+  // domains: an app's custom domains, and Cloudflare in Settings › Domains
+  "domains.add": change("add-domain"),
+  "domains.makePrimary": change("domain-settings"),
+  "domains.setRole": change("domain-settings"),
+  "domains.check": change("check-domain"),
+  "domains.setDns": change("domain-dns-record"),
+  "domains.remove": del("remove-domain"),
+  "domains.cloudflareConnect": change("connect-cloudflare"),
+  "domains.cloudflareDisconnect": del("disconnect-cloudflare"),
+  "domains.setServerAddress": change("server-address"),
+
   // files: an app's volumes and source
   "files.write": change("edit-file"),
   "files.writeFile": change("edit-file"),
@@ -221,7 +232,11 @@ export const MCP_TOOLS: Readonly<Record<string, Entry>> = {
   list_scheduled_jobs: EXEMPT,
   list_workers: EXEMPT,
   list_databases: EXEMPT,
+  list_domains: EXEMPT,
 
+  add_domain: change("add-domain"),
+  check_domain: change("check-domain"),
+  remove_domain: del("remove-domain"),
   create_app: deploy("create-app"),
   deploy_app: deploy("redeploy"),
   rollback_app: deploy("rollback"),

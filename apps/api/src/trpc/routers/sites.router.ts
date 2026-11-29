@@ -2,7 +2,8 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure, permissionProcedure, type Context } from "../trpc";
 import { providerWithToken } from "../../services/github";
-import { db, sites, deployments, siteEnvVars } from "@dbbkp/db";
+import { db, sites, deployments, siteEnvVars, siteDomains } from "@dbbkp/db";
+import { domainsOf, removeCloudflareRecord } from "@dbbkp/domains";
 import { and, desc, eq } from "drizzle-orm";
 import { hostingQueue } from "../../queues";
 import crypto from "node:crypto";
@@ -147,6 +148,8 @@ export const sitesRouter = router({
 
       const [taken] = await db.select({ id: sites.id }).from(sites).where(eq(sites.domain, domain)).limit(1);
       if (taken) throw new TRPCError({ code: "CONFLICT", message: `Domain ${domain} is already in use` });
+      const [customTaken] = await db.select({ id: siteDomains.id }).from(siteDomains).where(eq(siteDomains.hostname, domain)).limit(1);
+      if (customTaken) throw new TRPCError({ code: "CONFLICT", message: `Domain ${domain} is already in use` });
 
       // Will it fit? Checked before anything is created, so a refused app leaves nothing behind.
       const fit = await assertFits(
@@ -280,6 +283,8 @@ export const sitesRouter = router({
         if (!isValidDomain(domain)) throw new TRPCError({ code: "BAD_REQUEST", message: "Domain must be a valid hostname" });
         const [taken] = await db.select({ id: sites.id }).from(sites).where(eq(sites.domain, domain)).limit(1);
         if (taken && taken.id !== site.id) throw new TRPCError({ code: "CONFLICT", message: `Domain ${domain} is already in use` });
+        const [customTaken] = await db.select({ id: siteDomains.id }).from(siteDomains).where(eq(siteDomains.hostname, domain)).limit(1);
+        if (customTaken) throw new TRPCError({ code: "CONFLICT", message: `Domain ${domain} is already in use` });
       }
       if (input.image !== undefined && !isValidImageRef(input.image.trim())) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Image must look like name:tag" });
@@ -320,6 +325,11 @@ export const sitesRouter = router({
         .set({ status: "deleting", desiredStatus: "deleted", active: false, updatedAt: new Date() })
         .where(eq(sites.id, site.id));
       await hostingQueue.add("delete-site", { siteId: site.id });
+      // Custom domains go with the app; DNS records Deploy King made for them in Cloudflare go too.
+      for (const d of await domainsOf([site.id])) {
+        const problem = await removeCloudflareRecord(d);
+        if (problem) console.error(`[Sites:Delete] ${problem}`);
+      }
 
       if (cloudflare.isEnabled()) {
         try {

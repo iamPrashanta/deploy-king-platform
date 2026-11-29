@@ -12,6 +12,7 @@
     "@dbbkp/backup": "workspace:*",
     "@dbbkp/buildplan": "workspace:*",
     "@dbbkp/db": "workspace:*",
+    "@dbbkp/domains": "workspace:*",
     "@dbbkp/github": "workspace:^",
     "@dbbkp/notify": "workspace:^",
     "@dbbkp/runner": "workspace:*",

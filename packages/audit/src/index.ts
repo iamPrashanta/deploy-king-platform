@@ -23,6 +23,12 @@ export type AuditAction =
   | "ssl_renewed"
   | "dns_create"
   | "dns_delete"
+  // domains agent: custom domains of apps, Cloudflare in Settings › Domains
+  | "domain_add"
+  | "domain_remove"
+  | "domain_change"
+  | "cloudflare_connect"
+  | "cloudflare_disconnect"
   | "pipeline_run"
   | "pipeline_create"
   | "pipeline_delete"

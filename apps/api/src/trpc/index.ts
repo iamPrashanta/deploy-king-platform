@@ -21,6 +21,7 @@ import { hostRouter } from "./routers/host.router";
 import { serversRouter } from "./routers/servers.router";
 import { twoFactorRouter } from "./routers/twofactor.router";
 import { notifyRouter } from "./routers/notify.router";
+import { domainsRouter } from "./routers/domains.router"; // domains agent: custom domains, Cloudflare
 
 export const appRouter = router({
   auth: authRouter,
@@ -45,6 +46,7 @@ export const appRouter = router({
   servers: serversRouter,
   twoFactor: twoFactorRouter,
   notify: notifyRouter,
+  domains: domainsRouter,
 });
 
 export type AppRouter = typeof appRouter;
