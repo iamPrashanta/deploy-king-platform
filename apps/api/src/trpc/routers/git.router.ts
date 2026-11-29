@@ -14,6 +14,7 @@ import { encrypt } from "@dbbkp/security";
 import { analyzeProject, appFolders, gitAuthArgs, normalizeRootDirectory, redactToken, resolveBuildRoot, slugify } from "@dbbkp/buildplan";
 import { githubUser, providerRepos, providerWithToken } from "../../services/github";
 import { isValidBranch, isValidRepoUrl } from "../../services/validation";
+import { dropEscapingLinks } from "@dbbkp/backup";
 
 async function tokenFor(ctx: any, providerId?: string | null) {
   if (!providerId) return null;
@@ -221,6 +222,8 @@ export const gitRouter = router({
           throw new TRPCError({ code: "BAD_REQUEST", message: `Clone failed: ${msg.split("\n").slice(-2).join(" ").slice(0, 200)}` });
         }
         const { stdout } = await execa("git", ["log", "-1", "--format=%H%n%an%n%cI%n%s"], { cwd: dir });
+        // The check reads files of a stranger's repository: never through a link to a file of this server.
+        await dropEscapingLinks(dir);
         const [sha, author, date, ...subject] = stdout.split("\n");
         const files = (await fs.readdir(dir, { withFileTypes: true }))
           .filter((f) => f.name !== ".git")

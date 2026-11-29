@@ -11,6 +11,7 @@ import path from "path";
 import crypto from "node:crypto";
 import * as tar from "tar";
 import { decrypt } from "@dbbkp/security";
+import { dropEscapingLinks } from "@dbbkp/backup";
 import { createBuildPlan, GENERATED_DOCKERFILE, gitAuthArgs, redactToken, resolveBuildRoot, withBuildArgs, NODE_VERSIONS, type BuildPlan } from "./deploy/detect";
 import { PassThrough } from "node:stream";
 import { fireDeployEvent } from "./automation.worker";
@@ -248,6 +249,10 @@ async function prepareSource(site: Site, docRoot: string, log: DeployLog) {
       );
     }
     const { stdout } = await execa("git", ["log", "-1", "--format=%H%n%s"], { cwd: docRoot });
+    // A stranger's repository may hold links to files of this server (/proc/self/environ, /etc/...): the
+    // build planner would read them. Links that point inside the project are kept.
+    const dropped = await dropEscapingLinks(docRoot);
+    if (dropped.length) log.line(`Removed ${dropped.length} link${dropped.length > 1 ? "s" : ""} that point outside the project: ${dropped.slice(0, 10).join(", ")}`);
     const [sha, ...subject] = stdout.split("\n");
     return { commitSha: sha?.trim() || null, commitMessage: subject.join("\n").trim() || null };
   }

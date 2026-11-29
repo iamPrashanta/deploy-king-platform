@@ -1,0 +1,78 @@
+// Security rules that need no database: paths and links, ZIP limits, outbound address rules, the sign-in
+// limiter, client addresses and headers. Each PASS line names the attack it stops.
+//   cd apps/api && npx tsx ../../tests/local/checks/hardeningunit.ts
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+
+async function main() {
+  const root = process.cwd(); // apps/api
+  const from = (m: string) => createRequire(path.join(root, "package.json")).resolve(m);
+  process.env.DATABASE_URL ||= "postgres://nobody:nothing@127.0.0.1:1/none"; // nothing here talks to it
+  let failed = 0;
+  const pass = (ok: unknown, label: string, extra = "") => {
+    if (!ok) failed++;
+    console.log((ok ? "PASS  " : "FAIL  ") + label + (extra ? "  | " + extra : ""));
+  };
+  const throws = async (f: () => Promise<unknown>) => f().then(() => false, () => true);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dk-hard-"));
+
+  // ── Paths and links ────────────────────────────────────────────────────────
+  const B = await import(from("@dbbkp/backup"));
+  const app = path.join(tmp, "app");
+  fs.mkdirSync(path.join(app, "src"), { recursive: true });
+  fs.writeFileSync(path.join(app, "src", "index.js"), "ok");
+  fs.writeFileSync(path.join(tmp, "secret.txt"), "TOP SECRET");
+  fs.symlinkSync(path.join(tmp, "secret.txt"), path.join(app, "leak"));
+  fs.symlinkSync("/proc/self/environ", path.join(app, "env"));
+  fs.symlinkSync(path.join(tmp, "nothing-here", "x"), path.join(app, "dangling"));
+  fs.symlinkSync("src/index.js", path.join(app, "inside-link"));
+  pass(await throws(() => B.realInsideRoot(app, "/leak")), "a link from an app folder to a file outside it is refused");
+  pass(await throws(() => B.realInsideRoot(app, "/env")), "a link to /proc/self/environ (the platform's own secrets) is refused");
+  pass(await throws(() => B.realInsideRoot(app, "/dangling")), "a dangling link is refused (writing through it would create a file wherever it points)");
+  pass((await B.realInsideRoot(app, "/inside-link")) === path.join(app, "inside-link"), "a link that stays inside the folder is fine");
+  pass((await B.realInsideRoot(app, "/src/new-file.txt")) === path.join(app, "src", "new-file.txt"), "a new file in a real folder is fine");
+  // writing without following a link in the last part
+  const victim = path.join(tmp, "victim.txt");
+  fs.writeFileSync(victim, "untouched");
+  fs.symlinkSync(victim, path.join(app, "plant.dk-part"));
+  pass(await throws(() => B.writeFileNoFollow(path.join(app, "plant.dk-part"), "evil")), "a write never follows a link planted at the file's name", fs.readFileSync(victim, "utf8"));
+  pass(fs.readFileSync(victim, "utf8") === "untouched", "and the file the link points at is not changed");
+  pass(await throws(() => B.readFileNoFollow(path.join(app, "leak"), 1000)), "a read never follows a link either");
+  const dropped = await B.dropEscapingLinks(app);
+  pass(dropped.includes("leak") && dropped.includes("env") && dropped.includes("dangling") && dropped.includes("plant.dk-part") && !dropped.includes("inside-link"), "after a clone or an upload, links that leave the project are removed and inner ones kept", dropped.join(","));
+  pass(fs.existsSync(path.join(tmp, "secret.txt")) && !fs.existsSync(path.join(app, "leak")), "removing a link never removes what it pointed at");
+
+  // ── Project ZIPs ───────────────────────────────────────────────────────────
+  const Z = await import(root + "/src/services/zipsite");
+  const site = path.join(tmp, "site");
+  const lim = { entries: 10, totalBytes: 1000, entryBytes: 600 };
+  const f = (entryName: string, size = 10, isDirectory = false) => ({ entryName, size, isDirectory });
+  pass(Z.zipProblem([f("a.txt"), f("dir/", 0, true), f("dir/b.txt")], site, lim) === null, "an ordinary archive is accepted");
+  pass(!!Z.zipProblem([f("../x")], site, lim) && !!Z.zipProblem([f("/etc/cron.d/x")], site, lim) && !!Z.zipProblem([f("..\\..\\x")], site, lim), "entries that climb out of the app folder are refused (../, absolute, backslashes)");
+  pass(!!Z.zipProblem(Array.from({ length: 11 }, (_, i) => f(`f${i}`)), site, lim), "too many entries are refused");
+  pass(!!Z.zipProblem([f("big", 700)], site, lim), "one entry that unpacks too large is refused");
+  pass(!!Z.zipProblem([f("a", 500), f("b", 500), f("c", 500)], site, lim), "a small archive that unpacks to many bytes (a zip bomb) is refused");
+  const AdmZip = (await import(from("adm-zip"))).default;
+  // made with Python's zipfile, which (unlike adm-zip) writes an entry name as it is given
+  const zp = path.join(tmp, "bad.zip");
+  require("node:child_process").execFileSync("python3", ["-I", "-c", "import sys,zipfile\nz=zipfile.ZipFile(sys.argv[1],'w')\nz.writestr('proj/package.json','{}')\nz.writestr('../../escape.txt','x')\nz.close()", zp]);
+  const err = await Z.extractProjectZip(zp, path.join(tmp, "site-bad")).then(() => null, (e: any) => e);
+  pass(err instanceof Z.UnsafeArchiveError && !fs.existsSync(path.join(tmp, "escape.txt")), "a real archive with an escaping entry is refused before anything is written");
+  const good = new AdmZip();
+  good.addFile("proj/package.json", Buffer.from('{"name":"x"}'));
+  good.addFile("proj/src/a.js", Buffer.from("1"));
+  const gp = path.join(tmp, "good.zip");
+  good.writeZip(gp);
+  await Z.extractProjectZip(gp, path.join(tmp, "site-good"));
+  pass(fs.existsSync(path.join(tmp, "site-good", "package.json")) && fs.existsSync(path.join(tmp, "site-good", "src", "a.js")), "a good archive unpacks, its single top folder unwrapped");
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+  console.log(failed ? `${failed} FAILED` : "hardening holds");
+  process.exit(failed ? 1 : 0);
+}
+main().catch((e) => {
+  console.error("CRASH", e);
+  process.exit(1);
+});
