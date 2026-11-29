@@ -19,7 +19,7 @@
     "@dbbkp/tickets": "workspace:*",
     "@dbbkp/utils": "workspace:*",
     "@trpc/server": "^10.45.2",
-    "adm-zip": "^0.5.10",
+    "adm-zip": "^0.6.1",
     "bcryptjs": "^2.4.3",
     "bullmq": "^4.12.0",
     "cors": "^2.8.5",
