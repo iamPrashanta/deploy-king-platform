@@ -13,8 +13,9 @@ import { appStatus, appUrl, sourceLabel, RUNTIME } from "@/components/apps";
 import { EnvEditor, rowBuildTime, type EnvRow } from "@/components/EnvEditor";
 import { JobsTab } from "@/components/AppJobs";
 import { WorkersTab } from "@/components/AppWorkers";
+import { DomainsTab } from "@/components/AppDomains";
 
-type Tab = "deployments" | "logs" | "variables" | "workers" | "jobs" | "settings";
+type Tab = "deployments" | "logs" | "variables" | "domains" | "workers" | "jobs" | "settings";
 
 // ── Build log ────────────────────────────────────────────────────────────────
 function LogView({ text, follow }: { text: string; follow: boolean }) {
@@ -575,6 +576,7 @@ function AppDetail() {
           ["deployments", "Deployments", <History key="h" size={14} />],
           ["logs", "Logs", null],
           ["variables", "Variables", null],
+          ["domains", "Domains", null],
           ["workers", "Workers", null],
           ["jobs", "Scheduled jobs", null],
           ["settings", "Settings", null],
@@ -591,6 +593,7 @@ function AppDetail() {
       {tab === "deployments" && <Deployments site={s} selectedId={selected} onSelect={setSelected} />}
       {tab === "logs" && <RuntimeLogs site={s} />}
       {tab === "variables" && <Variables site={s} />}
+      {tab === "domains" && <DomainsTab site={s} />}
       {tab === "workers" && <WorkersTab site={s} />}
       {tab === "jobs" && <JobsTab site={s} initialJob={params.get("job")} />}
       {tab === "settings" && <Settings key={s.updatedAt} site={s} />}
