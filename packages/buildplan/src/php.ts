@@ -210,6 +210,8 @@ ServerSignature Off
 
 const PHP_INI = `; Written by Deploy King.
 expose_php = Off
+; The app's variables come as environment variables: put them in $_ENV too (Symfony reads APP_ENV there).
+variables_order = "EGPCS"
 memory_limit = 256M
 upload_max_filesize = 64M
 post_max_size = 64M
