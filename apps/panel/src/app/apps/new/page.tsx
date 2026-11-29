@@ -505,7 +505,7 @@ export default function NewAppPage() {
             <div className="card">
               <div className="card-head">
                 <h3>Environment variables</h3>
-                <span className="right faint small">{missing ? <span className="warn-text">{missing} required without a value</span> : `${env.length} variables`}</span>
+                <span className="right faint small">{missing ? <span className="warn-text">{missing} required without a value</span> : `${env.length} variable${env.length === 1 ? "" : "s"}`}</span>
               </div>
               <div className="card-body">
                 {kind !== "image" && report?.env.length ? (
