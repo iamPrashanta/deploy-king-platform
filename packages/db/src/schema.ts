@@ -144,7 +144,7 @@ export const sites = pgTable("sites", {
   buildCommand: text("build_command"),
   startCommand: text("start_command"),
   status: varchar("status", { length: 20 }).notNull().default("pending"),
-  phpVersion: varchar("php_version", { length: 10 }).default("8.2"),
+  phpVersion: varchar("php_version", { length: 10 }).default("auto"),
   nodeVersion: varchar("node_version", { length: 10 }), // overrides package.json engines; set from a mid-deploy answer
   sslEnabled: boolean("ssl_enabled").default(false),
   sslExpiry: timestamp("ssl_expiry"),

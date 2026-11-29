@@ -78,6 +78,13 @@
       "when": 1795929206251,
       "tag": "0010_wealthy_purifiers",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1795932745143,
+      "tag": "0011_php_version_auto",
+      "breakpoints": true
     }
   ]
 }
