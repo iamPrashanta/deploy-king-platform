@@ -18,6 +18,9 @@
 #   --control-url https://control.example.com --control-token dkc_…   link this server
 #   --control-off                                                     unlink it again
 #   --control-insecure   allow an http:// control URL (its token then crosses the network in clear)
+#   --control-url https://control.example.com --trial you@example.com   start a free trial: asks for the
+#                        6-digit code that is emailed (or that the admin gives you), then links this server
+#   --yes-offline        link even when the control server cannot be reached to check the token
 # Apps cannot reach the cloud metadata address (169.254.169.254), which hands out this server's cloud
 # credentials. --allow-cloud-metadata lifts that (apps that use the server's instance role).
 # One command on a fresh server:
@@ -38,6 +41,7 @@ INSTALL_MODE=""      # clean | existing-panel
 USER_DOMAIN=""
 ACME_EMAIL_FLAG=""
 CONTROL_URL_FLAG=""; CONTROL_TOKEN_FLAG=""; CONTROL_OFF=false; CONTROL_INSECURE=false; ALLOW_METADATA=false
+TRIAL_EMAIL=""; YES_OFFLINE=false
 DRY_RUN=false
 FORCE=false        # install next to another control panel
 ASSUME_YES=false   # accept the plan without asking
@@ -56,6 +60,8 @@ while [[ $# -gt 0 ]]; do
     --control-token) need_value "$1" "${2:-}"; CONTROL_TOKEN_FLAG="$2"; shift 2 ;;
     --control-off)   CONTROL_OFF=true; shift ;;
     --control-insecure) CONTROL_INSECURE=true; shift ;;
+    --trial)         need_value "$1" "${2:-}"; TRIAL_EMAIL="$2"; shift 2 ;;
+    --yes-offline)   YES_OFFLINE=true; shift ;;
     --allow-cloud-metadata) ALLOW_METADATA=true; shift ;;
     --images)   need_value "$1" "${2:-}"; IMAGES="$2";       shift 2 ;;
     --version)  need_value "$1" "${2:-}"; WANT_VERSION="$2"; shift 2 ;;
@@ -70,6 +76,26 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 STATE_FILE="$INSTALL_DIR/.install-state.json"
+
+# ─── Server control flags: checked before anything else happens ───────────────
+# A token from the admin portal is "dkc_" and 40 letters and digits. Anything else (a password pasted at
+# the wrong prompt, a token cut short) is refused here, before it is written anywhere.
+CONTROL_TOKEN_SHAPE='^dkc_[0-9A-Za-z]{40}$'
+if [[ -n "$CONTROL_TOKEN_FLAG" && ! "$CONTROL_TOKEN_FLAG" =~ $CONTROL_TOKEN_SHAPE ]]; then
+  echo "That is not a token from the admin portal. It starts with dkc_ and has 40 letters and digits after it." >&2
+  echo "Nothing has been changed." >&2; exit 1
+fi
+if [[ -n "$TRIAL_EMAIL" ]]; then
+  if [[ -n "$CONTROL_TOKEN_FLAG" ]] || $CONTROL_OFF; then
+    echo "--trial cannot be used with --control-token or --control-off: --trial gets a token for you." >&2; exit 1
+  fi
+  if [[ ! "$TRIAL_EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
+    echo "--trial needs your email address, like you@example.com." >&2; exit 1
+  fi
+fi
+if [[ -n "$CONTROL_URL_FLAG" && ! "$CONTROL_URL_FLAG" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]]; then
+  echo "--control-url must be an address like https://control.example.com" >&2; exit 1
+fi
 
 # ─── Logging ──────────────────────────────────────────────────────────────────
 GREEN='\033[0;32m'; BLUE='\033[0;34m'; RED='\033[0;31m'
@@ -118,6 +144,133 @@ case "$INSTALL_MODE" in
 esac
 [[ -z "$USER_DOMAIN" ]] && USER_DOMAIN=$(env_get DK_DOMAIN)
 [[ -n "$USER_DOMAIN" && ! "$USER_DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] && err "--domain must be a host name such as example.com"
+
+# ─── Server control: test the token, or get one with a free trial ─────────────
+# Before anything is written: a token that does not work would make every deploy fail later.
+CONTROL_ACCOUNT_LINE=""
+EARLY_SERVER_ID="$(env_get DK_SERVER_ID)"
+[[ -z "$EARLY_SERVER_ID" ]] && EARLY_SERVER_ID="srv-$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 20 || true)"
+
+# A value from a JSON answer (strings only). python3 when there is one, else a careful sed.
+json_str() {
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import json,sys
+try:
+  d=json.load(sys.stdin)
+  for k in sys.argv[1].split("."): d=d[k]
+  print(d if isinstance(d,str) else "")
+except Exception: print("")' "$1"
+  else
+    sed -n "s/.*\"${1##*.}\":\"\([^\"]*\)\".*/\1/p" | head -n 1
+  fi
+}
+
+# GET/POST to the control server. Sets CTL_STATUS (000 when it did not answer) and CTL_BODY.
+control_call() {
+  local method=$1 url=$2 token=$3 body=${4:-} out
+  local args=(-sS --max-time 15 -X "$method" -w '\n%{http_code}' -H 'accept: application/json')
+  [[ -n "$token" ]] && args+=(-H "authorization: Bearer $token")
+  [[ -n "$body" ]] && args+=(-H 'content-type: application/json' --data-binary "$body")
+  out=$(curl "${args[@]}" "$url" 2>/dev/null) || out=$'\n000'
+  CTL_STATUS="${out##*$'\n'}"; CTL_BODY="${out%$'\n'*}"
+  [[ "$CTL_STATUS" =~ ^[0-9]{3}$ ]] || CTL_STATUS=000
+}
+
+# Is the token good? GET /v1/me. Stops on a refused token or a blocked account; offline stops unless --yes-offline.
+check_control_token() {
+  local url=$1 token=$2 hard=${3:-true}
+  control_call GET "$url/v1/me" "$token"
+  if [[ "$CTL_STATUS" == 200 ]]; then
+    local email plan status
+    email=$(json_str account.email <<<"$CTL_BODY"); plan=$(json_str plan.name <<<"$CTL_BODY"); status=$(json_str account.status <<<"$CTL_BODY")
+    if [[ "$status" == "blocked" ]]; then
+      $hard && err "The control server says the account $email is blocked, so this server could not deploy anything. Ask your admin. Nothing has been changed."
+      warn "The control server says the account $email is blocked: deploys and changes are refused until the admin unblocks it."
+      return 1
+    fi
+    CONTROL_ACCOUNT_LINE="$email, ${plan:-unknown} plan"
+    ok "Control server: the token works (account $CONTROL_ACCOUNT_LINE)"
+    return 0
+  fi
+  local code msg
+  code=$(json_str error.code <<<"$CTL_BODY"); msg=$(json_str error.message <<<"$CTL_BODY")
+  if [[ "$CTL_STATUS" == 000 || "$CTL_STATUS" =~ ^5 ]]; then
+    if ! $hard; then warn "The control server $url did not answer, so the token was not checked."; return 1; fi
+    $YES_OFFLINE && { warn "The control server $url did not answer. Linking anyway because --yes-offline was given; deploys wait until it answers."; return 0; }
+    err "The control server $url did not answer, so the token could not be checked. Check the address, or add --yes-offline to link anyway. Nothing has been changed."
+  fi
+  if [[ "$code" == "token_invalid" ]]; then
+    $hard && err "The control server does not accept this token: ${msg:-it is not valid}. Ask your admin for a new token, then run the installer again with --control-token. Nothing has been changed."
+    warn "The control server no longer accepts this server's token. Ask your admin for a new token, then run the installer again with --control-token."
+    return 1
+  fi
+  $hard && err "The control server refused the token (${code:-HTTP $CTL_STATUS}): ${msg:-no reason given}. Nothing has been changed."
+  warn "The control server refused this server's token (${code:-HTTP $CTL_STATUS}): ${msg:-no reason given}"
+  return 1
+}
+
+# Reads one line from the person at the keyboard, also when the script came through a pipe (curl | bash).
+ask_tty() {
+  local prompt=$1 reply=""
+  if [[ -t 0 ]]; then read -r -p "$prompt" reply
+  elif (: </dev/tty) 2>/dev/null; then read -r -p "$prompt" reply </dev/tty
+  else return 1; fi
+  printf '%s' "$reply"
+}
+
+# --trial: a code to the email, typed here, gives this server its own token. Server installs are kind "server".
+start_trial() {
+  local url=$1 email=$2 name body code token message tries=0
+  name=$(hostname 2>/dev/null | LC_ALL=C tr -cd 'A-Za-z0-9._-' | head -c 90); name=${name:-server}
+  (: </dev/tty) 2>/dev/null || [[ -t 0 ]] || err "--trial asks for the code on this terminal, and there is no terminal here. Run the installer in a terminal, or ask your admin for a token and use --control-token instead. Nothing has been changed."
+  body=$(printf '{"email":"%s","deviceId":"%s","deviceName":"%s","os":"linux server","appVersion":"%s","kind":"server"}' "$email" "$EARLY_SERVER_ID" "$name" "$DBBKP_VERSION")
+  control_call POST "$url/v1/signup/start" "" "$body"
+  message=$(json_str message <<<"$CTL_BODY")
+  if [[ "$CTL_STATUS" != 200 ]]; then
+    [[ "$CTL_STATUS" == 000 ]] && err "The control server $url did not answer. Check the address and try again. Nothing has been changed."
+    err "The control server did not start a free trial: $(json_str error.message <<<"$CTL_BODY") Nothing has been changed."
+  fi
+  info "$message"
+  while :; do
+    code=$(ask_tty "  The 6-digit code: ") || err "Cannot ask for the code without a terminal. Nothing has been changed."
+    code=$(printf '%s' "$code" | tr -cd '0-9')
+    if [[ ${#code} -ne 6 ]]; then info "The code is 6 digits."; continue; fi
+    body=$(printf '{"email":"%s","code":"%s","deviceId":"%s"}' "$email" "$code" "$EARLY_SERVER_ID")
+    control_call POST "$url/v1/signup/verify" "" "$body"
+    if [[ "$CTL_STATUS" == 200 ]]; then
+      token=$(json_str token <<<"$CTL_BODY")
+      [[ "$token" =~ $CONTROL_TOKEN_SHAPE ]] || err "The control server answered without a token. Nothing has been changed."
+      CONTROL_TOKEN_FLAG="$token"
+      ok "Free trial: this server is signed in as $email"
+      return 0
+    fi
+    tries=$((tries + 1))
+    if [[ "$(json_str error.code <<<"$CTL_BODY")" == "code_wrong" && $tries -lt 5 ]]; then
+      warn "$(json_str error.message <<<"$CTL_BODY")"; continue
+    fi
+    err "The control server refused the code: $(json_str error.message <<<"$CTL_BODY") Run the installer again to get a new code. Nothing has been changed."
+  done
+}
+
+CONTROL_URL_NOW="${CONTROL_URL_FLAG%/}"; [[ -z "$CONTROL_URL_NOW" ]] && CONTROL_URL_NOW="$(env_get CONTROL_SERVER_URL)"
+if ! $CONTROL_OFF && [[ -n "$TRIAL_EMAIL$CONTROL_TOKEN_FLAG" ]]; then
+  [[ -n "$CONTROL_URL_NOW" ]] || err "Add --control-url with the address of the control server. Nothing has been changed."
+  if [[ "$CONTROL_URL_NOW" == http://* ]] && ! [[ "$CONTROL_URL_NOW" =~ ^http://(localhost|127\.[0-9.]+|\[::1\])(:|/|$) ]] && ! $CONTROL_INSECURE && [[ "$(env_get CONTROL_ALLOW_INSECURE)" != "true" ]]; then
+    err "The control server address $CONTROL_URL_NOW is http://, so this server's token would cross the network in clear text. Use an https:// address, or add --control-insecure for a test between two servers you trust."
+  fi
+  command -v curl >/dev/null 2>&1 || err "curl is needed to talk to the control server. Install curl and run again. Nothing has been changed."
+  if $DRY_RUN; then
+    [[ -n "$TRIAL_EMAIL" ]] && dry "Would ask $CONTROL_URL_NOW for a free trial for $TRIAL_EMAIL (kind: server, device $EARLY_SERVER_ID), then ask for the code here"
+    [[ -n "$CONTROL_TOKEN_FLAG" ]] && dry "Would check the token with $CONTROL_URL_NOW/v1/me before writing it"
+  else
+    [[ -n "$TRIAL_EMAIL" ]] && start_trial "$CONTROL_URL_NOW" "$TRIAL_EMAIL"
+    check_control_token "$CONTROL_URL_NOW" "$CONTROL_TOKEN_FLAG" true || true
+  fi
+elif ! $CONTROL_OFF && ! $DRY_RUN && [[ "$(env_get SERVER_CONTROL)" == "true" && -n "$(env_get CONTROL_TOKEN)" ]] && command -v curl >/dev/null 2>&1; then
+  # A second run that keeps the link: say whether the kept token still works (a warning only).
+  check_control_token "$(env_get CONTROL_SERVER_URL)" "$(env_get CONTROL_TOKEN)" false || true
+fi
+# ── Server control end
 
 # ─── Banner ───────────────────────────────────────────────────────────────────
 echo -e "${BOLD}${BLUE}"
@@ -685,7 +838,8 @@ ENVEOF
     [[ -n "$CONTROL_TOKEN_FLAG" ]] && env_set CONTROL_TOKEN "$CONTROL_TOKEN_FLAG"
   fi
   $ALLOW_METADATA && env_set DK_ALLOW_CLOUD_METADATA true
-  [[ -z "$(env_get DK_SERVER_ID)" ]] && env_set DK_SERVER_ID "srv-$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 20 || true)"
+  # The id was chosen at the start (a free trial was asked for with it).
+  [[ -z "$(env_get DK_SERVER_ID)" ]] && env_set DK_SERVER_ID "$EARLY_SERVER_ID"
   # Optional overrides from the environment, e.g. a base image from a registry mirror.
   for key in DK_NODE_IMAGE DK_POSTGRES_IMAGE DK_REDIS_IMAGE DK_TRAEFIK_IMAGE; do
     [[ -n "${!key:-}" ]] && env_set "$key" "${!key}"
@@ -953,7 +1107,7 @@ else
 fi
 echo -e "  ${BOLD}Mode${NC}          : ${YELLOW}${INSTALL_MODE}${NC}, images: ${IMAGES}"
 if [[ "$(env_get SERVER_CONTROL)" == "true" ]]; then
-  echo -e "  ${BOLD}Control${NC}       : deploys and changes are approved by ${CYAN}$(env_get CONTROL_SERVER_URL)${NC} first (this server: $(env_get DK_SERVER_ID))"
+  echo -e "  ${BOLD}Control${NC}       : deploys and changes are approved by ${CYAN}$(env_get CONTROL_SERVER_URL)${NC} first (this server: $(env_get DK_SERVER_ID)${CONTROL_ACCOUNT_LINE:+; account $CONTROL_ACCOUNT_LINE})"
 fi
 if [[ ${#DETECTED_PANELS[@]} -gt 0 ]]; then
   echo -e "  ${BOLD}Coexisting with${NC}: ${YELLOW}${DETECTED_PANELS[*]}${NC}"
