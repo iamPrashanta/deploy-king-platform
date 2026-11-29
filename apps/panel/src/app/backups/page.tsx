@@ -168,14 +168,14 @@ function BackupsInner() {
                 const ref = refOf(h.targetKey);
                 return (
                   <div key={h.id} className="row wrap" style={{ gap: "10px 14px", padding: "13px 18px" }}>
-                    <span className={cx("dot", backupTone(h.status), live && "pulse")} title={backupLabel[h.status]} />
+                    <span className={cx("dot", backupTone(h.status), live && "pulse")} title={backupLabel[h.status]} role="img" aria-label={backupLabel[h.status]} />
                     <span className="grow" style={{ display: "flex", flexDirection: "column", gap: 3, flexBasis: 220, minWidth: 0 }}>
                       <span style={{ fontSize: 13, fontWeight: 600 }}>{h.targetName} <span className="muted" style={{ fontWeight: 400 }}>· {h.kind}{h.trigger === "safety" ? " · safety backup" : h.trigger === "schedule" ? "" : h.trigger === "retry" ? " · retry" : ""}</span></span>
                       <span className={cx("small mono ellipsis", failedRow ? "bad-text" : "muted")} title={meta ?? undefined}>{meta}</span>
                       {h.status === "partial" && <span className="small warn-text">{h.error}</span>}
                     </span>
                     <span className="row" style={{ gap: 6 }}>
-                      {h.copies.map((c: any) => <span key={c.destinationId} className={cx("badge", !c.ok || !c.verified ? "bad" : "", c.removed && "faint")} title={c.removed ? "Removed by the keep rule" : c.error ?? (c.verified ? "Copied and checked" : "")} style={c.removed ? { textDecoration: "line-through" } : undefined}>{c.name}</span>)}
+                      {h.copies.map((c: any) => <span key={c.destinationId} className={cx("badge", !c.ok || !c.verified ? "bad" : "", c.removed && "faint")} title={c.removed ? "Removed by the keep rule" : c.error ?? (c.verified ? "Copied and checked" : "")} style={c.removed ? { textDecoration: "line-through" } : undefined}>{(!c.ok || !c.verified) && !c.removed && <AlertTriangle size={11} aria-label="Not copied" />}{c.name}</span>)}
                     </span>
                     <span className="small muted" style={{ width: 70, textAlign: "right" }}>{timeAgo(h.finishedAt ?? h.createdAt)}</span>
                     {h.restorable && can("backup.restore") && ref && <button className="btn btn-sm" onClick={() => setDialog({ kind: "restore", target: ref, backupId: h.id })}>Restore</button>}
