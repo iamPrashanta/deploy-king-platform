@@ -45,7 +45,7 @@ async function main() {
   // 2. object ids reached through an access check
   const ID_KEYS = /^(id|siteId|deploymentId|jobId|runId|workerId|backupId|tokenId|providerId|gitProviderId|target|destinationIds)$/;
   // The source is read after tsx compiled it (minified, imports renamed), hence the loose spacing.
-  const CHECKS = /\b(ownedSite|requireSite|visibleSite|visibleSites|jobFor|workerFor|requireDb|visibleRows|requireTarget|requireTargetKey|seesRow|visibleSiteIds|owned|providerWithToken|tokenFor|rootFor)\)?\(|(apiTokens|gitProviders|automations)\.userId\s*,\s*ctx\.user!?\.sub|userId\s*!==\s*ctx\.user!?\.sub/;
+  const CHECKS = /\b(ownedSite|requireSite|visibleSite|visibleSites|jobFor|workerFor|requireDb|visibleRows|requireTarget|requireTargetKey|seesRow|visibleSiteIds|ownDomain|owned|providerWithToken|tokenFor|rootFor)\)?\(|(apiTokens|gitProviders|automations)\.userId\s*,\s*ctx\.user!?\.sub|userId\s*!==\s*ctx\.user!?\.sub/;
   // Reviewed by hand: these take an id but the id is checked another way (said why).
   const REVIEWED: Record<string, string> = {
     "workers.logs": "requireSite on siteId, then the container's own dbbkp.site label must match",
