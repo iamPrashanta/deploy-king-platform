@@ -121,7 +121,7 @@ function javaVersion(dir: string): VersionChoice {
 
 export function javaFrameworkName(dir: string): string | null {
   const t = read(dir, "pom.xml") + read(dir, "build.gradle") + read(dir, "build.gradle.kts");
-  if (/spring-boot/.test(t)) return "Spring Boot";
+  if (/spring-boot|springframework\.boot/.test(t)) return "Spring Boot";
   if (/io\.quarkus/.test(t)) return "Quarkus";
   if (/io\.micronaut/.test(t)) return "Micronaut";
   return null;

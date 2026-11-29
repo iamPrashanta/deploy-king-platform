@@ -12,7 +12,7 @@ export type Report = {
   port: number | null;
   facts: { label: string; value: string }[];
   checks: { id: string; level: "ok" | "info" | "warn" | "bad"; title: string; detail?: string }[];
-  env: { key: string; example: string; value: string; placeholder: boolean; canGenerate: boolean; generator?: "hex" | "laravel"; appUrl?: boolean; platform: boolean; source: string }[];
+  env: { key: string; example: string; value: string; placeholder: boolean; canGenerate: boolean; generator?: "hex" | "laravel"; appUrl?: boolean; platform: boolean; required?: boolean; note?: string; source: string }[];
   services: string[];
   questions: { id: string; kind: "confirm" | "select"; title: string; detail?: string; options?: { value: string; label: string; detail?: string }[]; default: string; suggested?: string }[];
   plan: { runtime: string; port: number; notes: string[]; dockerfile: string; usesRepoDockerfile: boolean } | null;

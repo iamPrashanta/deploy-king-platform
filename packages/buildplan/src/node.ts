@@ -58,7 +58,7 @@ function serverOutput(dir: string, pkg: any): "astro-node" | "sveltekit-node" | 
     return "sveltekit-auto";
   }
   if (d["@angular/ssr"] && Object.keys(pkg?.scripts || {}).some((k) => /^serve:ssr/.test(k))) return "angular-ssr";
-  if (d.nuxt && !/nuxi? generate/.test(String(pkg?.scripts?.build ?? ""))) return "nuxt";
+  if (d.nuxt && !/nux[ti] generate/.test(String(pkg?.scripts?.build ?? ""))) return "nuxt";
   return null;
 }
 
@@ -208,6 +208,7 @@ export const NODE_SERVER_FRAMEWORKS = new Set(["Next.js", "Nuxt", "Remix", "Reac
 export function isNodeServer(dir: string): boolean {
   if (!has(dir, "package.json")) return false;
   const pkg = readJson(dir, "package.json") || {};
+  if (isStaticNodeBuild(dir, null)) return false;
   const fw = nodeFrameworkName(pkg);
   if (fw && NODE_SERVER_FRAMEWORKS.has(fw)) return true;
   return !!realStartScript(pkg);

@@ -17,13 +17,20 @@ import { useCan } from "@/components/useCan";
 type SourceKind = "github" | "url" | "image";
 type Step = "source" | "check" | "configure";
 
+// Same values and order as BUILD_TYPES in packages/buildplan (a buildplan test keeps them in step).
 const BUILD_AS = [
   { v: "auto", l: "Detect automatically" },
   { v: "node", l: "Node.js" },
+  { v: "bun", l: "Bun" },
+  { v: "deno", l: "Deno" },
   { v: "static", l: "Static files" },
   { v: "python", l: "Python" },
   { v: "php", l: "PHP" },
+  { v: "ruby", l: "Ruby" },
   { v: "go", l: "Go" },
+  { v: "rust", l: "Rust" },
+  { v: "java", l: "Java" },
+  { v: "dotnet", l: ".NET" },
   { v: "docker", l: "Dockerfile in the repo" },
 ];
 
@@ -150,9 +157,9 @@ export default function NewAppPage() {
         .map((e) => ({
           key: e.key,
           value: e.appUrl ? url : e.canGenerate ? generateSecret(e.generator) : e.value,
-          hint: e.example && e.placeholder ? `e.g. ${e.example}` : undefined,
+          hint: e.note ?? (e.example && e.placeholder ? `e.g. ${e.example}` : undefined),
           generator: e.canGenerate ? e.generator ?? "hex" : undefined,
-          required: (e.placeholder && !e.canGenerate) || needFor.has(e.key),
+          required: !!e.required || needFor.has(e.key),
         }));
       for (const k of needFor) if (k && !rows.some((r) => r.key === k)) rows.push({ key: k, value: "", required: true });
       setEnv(rows);
